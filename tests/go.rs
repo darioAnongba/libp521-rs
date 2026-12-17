@@ -4,11 +4,14 @@ use p521_bitcoin::{
     PublicKey, SigningKey,
     adaptor::{AdaptorSecret, PreSignature},
     batch::{self, Item},
+    compact::CompactSignature,
     hd::{Extended, HARDENED},
     musig2::{Reservation, Roster},
 };
 use std::{
+    collections::HashMap,
     io::{Read, Write},
+    path::PathBuf,
     process::{Command, Stdio},
 };
 
@@ -108,7 +111,13 @@ fn compare(id: u8, send: &mut impl Write, recv: &mut impl Read) {
     items[0].message = &changed;
     assert!(batch::verify(&items).is_err());
 
-    let mut roster = Roster::new(&[pk, parent.key.public_key()]).unwrap();
+    let keys = [pk, parent.key.public_key()];
+    let mut roster = if id % 4 >= 2 {
+        Roster::sorted(&keys)
+    } else {
+        Roster::new(&keys)
+    }
+    .unwrap();
     if id % 2 == 1 {
         roster = roster.with_tweaks(&[scalar(id), scalar(17)]).unwrap();
     }
@@ -122,12 +131,27 @@ fn compare(id: u8, send: &mut impl Write, recv: &mut impl Read) {
             .unwrap()
             .bind(digest),
     };
-    let pairs = [session.public_nonce(), read(recv)];
-    send.write_all(&pairs[0]).unwrap();
-    let shares = [session.sign(&pairs).unwrap(), read(recv)];
-    send.write_all(&shares[0]).unwrap();
+    let own = roster.signing_keys().position(|key| key == pk).unwrap();
+    let mut pairs = [[0; 132]; 2];
+    pairs[own] = session.public_nonce();
+    send.write_all(&pairs[own]).unwrap();
+    pairs[1 - own] = read(recv);
+    let mut shares = [[0; 66]; 2];
+    shares[own] = session.sign(&pairs).unwrap();
+    send.write_all(&shares[own]).unwrap();
+    shares[1 - own] = read(recv);
+    roster
+        .verify_share(&digest, &pairs, 1 - own, &shares[1 - own])
+        .unwrap();
     let combined = roster.combine(&digest, &pairs, &shares).unwrap();
     assert_eq!(combined, read(recv));
+    let compact = CompactSignature::from_signature(&combined).unwrap();
+    assert_eq!(
+        CompactSignature::from_bytes(&compact.to_bytes())
+            .unwrap()
+            .to_signature(),
+        combined
+    );
 }
 
 // Sweep all first bytes, small X coordinates and the Lean boundaries.
@@ -168,6 +192,67 @@ fn compare_parsers(send: &mut impl Write, recv: &mut impl Read) {
         if let Ok(point) = point {
             assert_eq!(point.to_bytes(), bytes);
             assert_eq!(point.to_bytes(), read(recv));
+            assert_eq!(point.to_compressed(), read(recv));
+            assert_eq!(
+                PublicKey::from_compressed(&point.to_compressed()).unwrap(),
+                point
+            );
         }
+    }
+}
+
+// Mirror libp521's TestProfileSeparation. A parseable signature from
+// another draft must fail even if the verifier restores the original Y.
+#[test]
+#[ignore = "requires upstream legacy vectors, run scripts/check-go.sh"]
+fn profile_separation() {
+    let dir = PathBuf::from(std::env::var_os("P521_REFERENCE").unwrap()).join("testdata");
+    let key = |n| SigningKey::from_bytes(&scalar(n)).unwrap().public_key();
+    let current = key(3);
+    let valid = SigningKey::from_bytes(&scalar(3))
+        .unwrap()
+        .sign(b"libp521", &[0; 32])
+        .unwrap();
+    let control = Item {
+        key: current,
+        message: b"libp521",
+        signature: &valid,
+    };
+    batch::verify(&[control, control]).unwrap();
+    let aggregate = Roster::new(&[current, key(5)]).unwrap().public_key();
+    let seed: [u8; 64] = std::array::from_fn(|i| i as u8);
+    let root = Extended::master(&seed).unwrap();
+    for profile in ["", "draw66", "packed"] {
+        let file = std::fs::read_to_string(dir.join(profile).join("shake256.txt")).unwrap();
+        let rows: HashMap<_, _> = file
+            .lines()
+            .map(|line| {
+                let (name, value) = line.split_once(' ').unwrap();
+                (name, hex::decode(value).unwrap())
+            })
+            .collect();
+        let mut expected = current.to_bytes();
+        if profile != "packed" {
+            expected[0] &= 1;
+        }
+        assert_eq!(expected.as_slice(), rows["public"]);
+        let original = PublicKey::from_bytes(&expected).unwrap();
+        let signature = rows["signature"].as_slice().try_into().unwrap();
+        CompactSignature::from_signature(signature).unwrap();
+        for pk in [original, current] {
+            assert!(pk.verify(b"libp521", signature).is_err());
+            let item = Item {
+                key: pk,
+                message: b"libp521",
+                signature,
+            };
+            assert!(batch::verify(&[control, item]).is_err());
+        }
+        let master = &rows["master"];
+        assert_eq!(master.len(), 130);
+        assert_ne!(*root.key.to_bytes(), master[..66]);
+        assert_ne!(root.chain, master[66..]);
+        assert_eq!(rows["aggregate"].len(), 66);
+        assert_ne!(aggregate.to_bytes().as_slice(), rows["aggregate"]);
     }
 }

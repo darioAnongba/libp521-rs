@@ -13,4 +13,4 @@ go test -count=1 ./...
 go test -run='^$' -bench=. -benchtime=1x "$root/interop/peer.go" "$root/interop/bench_test.go"
 go build -o "$tmp/peer" "$root/interop/peer.go"
 cd "$root"
-P521_GO_PEER="$tmp/peer" cargo test --release --locked --test go -- --ignored
+P521_REFERENCE="$ref" P521_GO_PEER="$tmp/peer" cargo test --release --locked --test go -- --ignored

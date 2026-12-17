@@ -70,7 +70,7 @@ func parseCandidate() {
 	}
 	send([]byte{flags})
 	if pointErr == nil {
-		send(point.SerializePacked())
+		send(point.SerializePacked(), point.SerializeCompressed())
 	}
 }
 
@@ -110,7 +110,7 @@ func compare(id byte) {
 	if id%2 == 1 {
 		opts = append(opts, musig2.WithTweaks([66]byte{65: id}, [66]byte{65: 17}))
 	}
-	ctx := must(musig2.NewContext(b, false, opts...))
+	ctx := must(musig2.NewContext(b, id%4 >= 2, opts...))
 	send(must(ctx.CombinedKey()).SerializePacked())
 	var s *musig2.Session
 	switch id / 3 % 3 {
