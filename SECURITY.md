@@ -1,8 +1,7 @@
 # Security
 
-Use disposable test data only. Report suspected vulnerabilities privately
-to the maintainer through GitHub private vulnerability reporting when
-available. Include the revision, affected invariant and a synthetic
+Use disposable test data only. [Report a suspected vulnerability privately](https://github.com/darioAnongba/libp521-rs/security/advisories/new)
+through GitHub. Include the revision, affected invariant and a synthetic
 reproducer. Keep private keys and real wallet data out of reports.
 
 - Bind draft 4 out of band. Authenticate participants, roster order, message

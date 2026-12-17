@@ -3,6 +3,7 @@ name = "p521-bitcoin"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/darioAnongba/libp521-rs"
 description = "Experimental packed P-521 Schnorr, HD keys and MuSig2 for Bitcoin research"
 publish = false
 
