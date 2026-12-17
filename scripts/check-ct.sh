@@ -27,7 +27,8 @@ cargo rustc --manifest-path "$tmp/Cargo.toml" --locked --release --bin secret-fl
 driver=$CARGO_TARGET_DIR/release/secret-flow
 status=0
 valgrind --error-exitcode=99 "$driver" control > "$tmp/control" 2>&1 || status=$?
-if [ "$status" != 99 ] || ! grep -q 'Conditional jump' "$tmp/control"; then
+if [ "$status" != 99 ] || ! grep -q 'Conditional jump' "$tmp/control" ||
+   ! grep -q 'Use of uninitialised value' "$tmp/control"; then
     cat "$tmp/control" >&2
     exit 1
 fi

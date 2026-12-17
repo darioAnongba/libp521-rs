@@ -15,6 +15,10 @@ fn main() {
         if private([1])[0] != 0 {
             println!("control");
         }
+        // Force a memory read using an undefined address bit. The array
+        // spans every u8 index, so this cannot trip a bounds check.
+        let table = std::hint::black_box([0u8; 256]);
+        std::hint::black_box(table[usize::from(private([42])[0])]);
         return;
     }
 
@@ -35,6 +39,10 @@ fn main() {
         let t = AdaptorSecret::from_bytes(&private([1; 66])).unwrap();
         let point = t.point();
         let pre = signer.pre_sign(&msg, point, &aux).unwrap();
+        let mut other = [1; 66];
+        other[65] ^= 1;
+        let wrong = AdaptorSecret::from_bytes(&private(other)).unwrap();
+        assert!(pre.adapt(pk, &msg, point, &wrong).is_err());
         let completed = pre.adapt(pk, &msg, point, &t).unwrap();
         let _ = pre.extract(pk, &msg, point, &completed).unwrap();
 
