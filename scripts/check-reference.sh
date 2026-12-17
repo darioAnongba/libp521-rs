@@ -13,6 +13,7 @@ export LEAN_PATH="$tmp"
 for module in Field Shake Spec Packed ScalarBytes PackedBytes Drafts MuSigExtensions Adaptor; do
     lean -DwarningAsError=true --root="$ref/lean" -o "$tmp/$module.olean" "$ref/lean/$module.lean"
 done
+lean -DwarningAsError=true lean/Generator.lean
 lean -DwarningAsError=true --root=lean -o "$tmp/Invariants.olean" lean/Invariants.lean
 lean -DwarningAsError=true --run lean/Wire.lean > "$tmp/wire"
 diff -u tests/vectors/wire.txt "$tmp/wire"

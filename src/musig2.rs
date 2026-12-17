@@ -72,7 +72,7 @@ impl<'a> Reservation<'a> {
         let secret = Zeroizing::new(tags.map(|tag| draw(tag, parts)));
         let mut public = [0; 132];
         for (chunk, k) in public.as_chunks_mut::<66>().0.iter_mut().zip(secret.iter()) {
-            chunk.copy_from_slice(&PublicKey::finite(Point::GENERATOR * *k)?.to_bytes());
+            chunk.copy_from_slice(&PublicKey::finite(super::generator_mul(k))?.to_bytes());
         }
         Ok(Self {
             signer,
@@ -165,7 +165,7 @@ impl Roster {
     pub fn with_tweaks(mut self, tweaks: &[[u8; 66]]) -> Result<Self> {
         for bytes in tweaks {
             let t = scalar(bytes)?;
-            self.key = PublicKey::finite(self.key.point() + Point::GENERATOR * t)?;
+            self.key = PublicKey::finite(self.key.point() + super::generator_mul(&t))?;
             self.tweak += t;
         }
         Ok(self)
@@ -306,7 +306,7 @@ impl Round {
         let (u, v) = self.pairs[i];
         let (p, a) = roster.members[i];
         super::equation(
-            Point::GENERATOR * s,
+            super::generator_mul(&s),
             u + v * self.b + p.point() * (self.e * a),
         )
     }

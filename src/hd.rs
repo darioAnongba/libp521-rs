@@ -1,6 +1,6 @@
 //! Draft 4 HD derivation. Indices are exact, including the hardened bit.
 use super::{
-    Error, Point, PublicKey, Result, Scalar, SigningKey,
+    Error, PublicKey, Result, Scalar, SigningKey,
     transcript::{expand, reduce},
     wire::Origin,
 };
@@ -79,7 +79,7 @@ impl Extended<PublicKey> {
         }
         let (t, chain) = self.normal(index);
         Ok(Self {
-            key: PublicKey::finite(self.key.point() + Point::GENERATOR * t)?,
+            key: PublicKey::finite(self.key.point() + super::generator_mul(&t))?,
             chain,
         })
     }

@@ -2,8 +2,8 @@
 //! completed signature can recover the adaptor secret. Use a dedicated
 //! secret, never a signing key or a wallet derivation scalar.
 use crate::{
-    Error, Point, PublicKey, Result, Scalar, SigningKey, challenge, checked, draw,
-    encode_signature, parse_signature,
+    Error, PublicKey, Result, Scalar, SigningKey, challenge, checked, draw, encode_signature,
+    parse_signature,
 };
 use p521::elliptic_curve::subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
@@ -52,7 +52,7 @@ impl SigningKey {
         if super::accepted(k.ct_eq(&Scalar::ZERO)) {
             return Err(Error::Scalar);
         }
-        let r = PublicKey::finite(Point::GENERATOR * *k + adaptor.point())?;
+        let r = PublicKey::finite(super::generator_mul(&k) + adaptor.point())?;
         let pre = PreSignature {
             r,
             z: *k + challenge(r, key, msg) * self.secret(),
@@ -80,7 +80,7 @@ impl PreSignature {
             return Err(Error::Verification);
         }
         super::equation(
-            Point::GENERATOR * self.z,
+            super::generator_mul(&self.z),
             self.r.point() - adaptor.point() + key.point() * challenge(self.r, key, msg),
         )
     }
@@ -94,7 +94,7 @@ impl PreSignature {
         adaptor: PublicKey,
         secret: &AdaptorSecret,
     ) -> Result<[u8; 132]> {
-        super::equation(Point::GENERATOR * secret.0.secret(), adaptor.point())?;
+        super::equation(super::generator_mul(&secret.0.secret()), adaptor.point())?;
         self.verify(key, msg, adaptor)?;
         checked(key, msg, self.r, self.z + secret.0.secret())
     }
@@ -114,7 +114,7 @@ impl PreSignature {
         self.verify(key, msg, adaptor)?;
         key.verify(msg, signature)?;
         let secret = AdaptorSecret(SigningKey::from_scalar(s - self.z)?);
-        super::equation(Point::GENERATOR * secret.0.secret(), adaptor.point())?;
+        super::equation(super::generator_mul(&secret.0.secret()), adaptor.point())?;
         Ok(secret)
     }
 }
@@ -123,7 +123,7 @@ impl PreSignature {
 fn reject_zero_nonce_even_when_equation_holds() {
     let key = SigningKey::from_bytes(&[1; 66]).unwrap();
     let p = key.public_key();
-    let r = PublicKey::finite(Point::GENERATOR).unwrap();
+    let r = PublicKey::finite(super::Point::GENERATOR).unwrap();
     let pre = PreSignature {
         r,
         z: challenge(r, p, b"") * key.secret(),

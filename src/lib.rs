@@ -16,6 +16,7 @@ mod wire;
 use p521::{
     NonZeroScalar, ProjectivePoint as Point, Scalar,
     elliptic_curve::{
+        Group,
         sec1::ToSec1Point,
         subtle::{Choice, ConstantTimeEq, CtOption},
     },
@@ -58,6 +59,12 @@ fn accepted(choice: Choice) -> bool {
     #[cfg(p521_ct)]
     let choice = ct_probe::public(choice);
     bool::from(choice)
+}
+
+// Route fixed-base products, including secret nonces and unreleased
+// responses, through RustCrypto's full-scan generator table.
+fn generator_mul(s: &Scalar) -> Point {
+    Point::mul_by_generator(s)
 }
 
 fn equation(lhs: Point, rhs: Point) -> Result<()> {
@@ -119,7 +126,7 @@ impl PublicKey {
     pub fn verify(self, msg: &[u8], signature: &[u8; 132]) -> Result<()> {
         let (r, s) = parse_signature(signature)?;
         equation(
-            Point::GENERATOR * s,
+            generator_mul(&s),
             r.point() + self.point() * challenge(r, self, msg),
         )
     }
@@ -210,7 +217,28 @@ impl SigningKey {
         let key = self.public_key();
         let w = self.masked_secret(aux);
         let k = Zeroizing::new(draw("schnorr/nonce", &[&*w, &key.to_bytes(), msg]));
-        let r = PublicKey::finite(Point::GENERATOR * *k)?;
+        let r = PublicKey::finite(generator_mul(&k))?;
         checked(key, msg, r, *k + challenge(r, key, msg) * self.secret())
+    }
+}
+
+#[test]
+fn generator_table_matches_variable_base() {
+    for row in include_str!("../tests/vectors/wire.txt").lines() {
+        let bytes = hex::decode(row.split_whitespace().next().unwrap()).unwrap();
+        let s = transcript::reduce(&bytes.try_into().unwrap());
+        assert_eq!(generator_mul(&s), Point::GENERATOR * s);
+    }
+    // Large runs of carries, alternating signs and every individual bit.
+    for b in [0x07, 0x08, 0x78, 0x87, 0x88, 0xff] {
+        let s = transcript::reduce(&[b; 66]);
+        assert_eq!(generator_mul(&s), Point::GENERATOR * s);
+    }
+    let mut s = Scalar::ONE;
+    let mut p = Point::GENERATOR;
+    for _ in 0..521 {
+        assert_eq!(generator_mul(&s), p);
+        s += s;
+        p = p.double();
     }
 }
