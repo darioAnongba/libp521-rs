@@ -7,6 +7,7 @@ use super::{
     Error, Point, PublicKey, Result, Scalar, SigningKey, challenge, checked,
     transcript::{draw, expand, scalar},
 };
+use p521::elliptic_curve::ops::LinearCombination;
 use zeroize::Zeroizing;
 
 /// Ordered signer list with fixed weights.
@@ -125,14 +126,16 @@ impl Roster {
             encoded.extend_from_slice(&bytes);
         }
         let list = expand("musig/list", &[&encoded]);
-        let mut members = Vec::new();
+        let mut members = Vec::with_capacity(keys.len());
         let mut sum = Point::IDENTITY;
         for (i, &key) in keys.iter().enumerate() {
-            let a = if i == 1 {
-                Scalar::ONE
-            } else {
-                draw("musig/weight", &[&list, &key.to_bytes()])
-            };
+            // The second weight is always one. Its position is public.
+            if i == 1 {
+                sum += key.point();
+                members.push((key, Scalar::ONE));
+                continue;
+            }
+            let a = draw("musig/weight", &[&list, &key.to_bytes()]);
             if a == Scalar::ZERO {
                 return Err(Error::Scalar);
             }
@@ -273,7 +276,7 @@ impl Round {
             return Err(Error::Session);
         }
         let mut seen = std::collections::HashSet::new();
-        let mut pairs = Vec::new();
+        let mut pairs = Vec::with_capacity(encoded.len());
         let (mut u, mut v) = (Point::IDENTITY, Point::IDENTITY);
         for pair in encoded {
             if !seen.insert(pair) {
@@ -305,10 +308,10 @@ impl Round {
     fn verify(&self, roster: &Roster, i: usize, s: Scalar) -> Result<()> {
         let (u, v) = self.pairs[i];
         let (p, a) = roster.members[i];
-        super::equation(
-            super::generator_mul(&s),
-            u + v * self.b + p.point() * (self.e * a),
-        )
+        // Share doublings across the two variable-base products. The
+        // unreleased local response stays on the fixed-base path.
+        let rhs = u + Point::lincomb(&[(v, self.b), (p.point(), self.e * a)]);
+        super::equation(super::generator_mul(&s), rhs)
     }
 }
 impl Session<'_> {
