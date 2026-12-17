@@ -1,4 +1,5 @@
 import Packed
+import Drafts
 import PackedBytes
 import Invariants
 
@@ -100,6 +101,84 @@ theorem mask_correct (bs : Bytes) (size : bs.size = 66) :
       exact Nat.and_two_pow_sub_one_eq_mod b.toNat 1
     simp only [num_cons,ht,bit]
     omega
+
+-- A drawn scalar and a received scalar have different acceptance rules.
+-- Connect our byte model directly to the checked (fallible) upstream model.
+def batchWeight (bs : Bytes) : Option Nat := do
+  guard (bs.size = 66)
+  let a := mask bs
+  guard (0 < a ∧ a < n)
+  return a
+
+theorem coefficient_exact (bs : Bytes) : batchWeight bs = coefficient bs := by
+  by_cases h : bs.size = 66
+  · simp only [batchWeight, coefficient, mask_correct bs h]
+  · simp [batchWeight, coefficient, h, guard]
+    rfl
+
+def scalarDraw (s : Profile) (label : String) (parts : List Bytes) :=
+  splitReduce (derive s 66 label parts)
+
+-- The only XOF hypothesis here concerns output length, not randomness.
+def Width (s : Profile) := ∀ input len, (s.expand input len).size = len
+
+theorem hash_exact (s : Profile) (width : Width s) (label : String) (parts : List Bytes) :
+    scalarDraw s label parts = hash s label parts :=
+  split_correct _ (width _ _)
+
+def signBytes (s : Profile) (d : Nat) (msg aux : Bytes) :=
+  let pk := pack (base d)
+  let w := (be 66 d).zipWith (· ^^^ ·) (derive s 66 "schnorr/aux" [aux])
+  let k := scalarDraw s "schnorr/nonce" [w,pk,msg]
+  let r := pack (base k)
+  let e := scalarDraw s "schnorr/challenge" [r,pk,msg]
+  r ++ be 66 ((k+e*d)%n)
+
+theorem sign_bytes_exact (s : Profile) (width : Width s) (d : Nat) (msg aux : Bytes) :
+    signBytes s d msg aux = schnorr s d msg aux := by
+  simp only [signBytes, hash_exact s width, schnorr, response]
+
+-- Model failure before release as well as the successful response.
+def checked (s : Profile) (sk msg aux : Bytes) : Option Bytes := do
+  let pk ← publicX sk
+  guard (aux.size = 32)
+  let d := num sk
+  let w := (be 66 d).zipWith (· ^^^ ·) (derive s 66 "schnorr/aux" [aux])
+  guard (scalarDraw s "schnorr/nonce" [w,pk,msg] ≠ 0)
+  let sig := signBytes s d msg aux
+  guard (verify s pk msg sig)
+  return sig
+
+theorem checked_exact (s : Profile) (width : Width s) (sk msg aux : Bytes) :
+    checked s sk msg aux = signChecked s sk msg aux := by
+  simp only [checked, hash_exact s width, sign_bytes_exact s width, signChecked]
+
+def expandNode (s : Profile) (tag : String) (parts : List Bytes) :=
+  let block := derive s 130 tag parts
+  (splitReduce (block.extract 0 66), block.extract 66 130)
+
+theorem expand_exact (s : Profile) (width : Width s) (tag : String) (parts : List Bytes) :
+    expandNode s tag parts = split s tag parts :=
+  (hd s tag parts (width _ _)).1
+
+def childStep (s : Profile) (parent : Nat × Bytes) (i : Nat) : Option (Nat × Bytes) := do
+  guard (i < 2^32)
+  let hard := i ≥ 2^31
+  let data := if hard then be 66 parent.1 else pack (base parent.1)
+  let label := if hard then "hd/hardened" else "hd/normal"
+  let (t,c) := expandNode s label [parent.2,data,be 4 i]
+  let k := (parent.1 + t)%n
+  guard (k ≠ 0)
+  return (k,c)
+
+theorem private_path_exact (s : Profile) (width : Width s) (root : Nat × Bytes)
+    (indices : List Nat) :
+    walk (childStep s) root indices = walk (privateChild s) root indices := by
+  have step : childStep s = privateChild s := by
+    funext parent i
+    simp only [childStep, expand_exact s width, privateChild, child]
+    rfl
+  rw [step]
 
 def hex (bs : Bytes) : String := Id.run do
   let digits := "0123456789abcdef".toList.toArray
