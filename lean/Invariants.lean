@@ -43,10 +43,6 @@ theorem share (u v b e a d : S) :
     base (u + b*v + e*a*d) = base u + b • base v + (e*a) • base d := by
   rw [add, add, mul, mul]
 end
-end Packed521
-
-namespace Packed521
-
 -- If each share passed its equation, adding the responses gives the
 -- sum of the checked right-hand sides, for any number of participants.
 theorem combine {S P : Type} [Add S] [Add P] [Zero S] [Zero P]
@@ -60,10 +56,6 @@ theorem combine {S P : Type} [Add S] [Add P] [Zero S] [Zero P]
   | cons row tail ih =>
     simp only [List.foldr_cons]
     rw [add, valid row (by simp), ih (fun r h => valid r (by simp [h]))]
-
-end Packed521
-
-namespace Packed521
 
 -- Every successful with_tweaks step preserves the accumulated public key.
 -- The check for an intermediate identity precedes the next iteration.
@@ -83,10 +75,6 @@ theorem tweak_correction {S P : Type} [Add S] [Add P] [Mul S] [SMul S P]
     (r q₀ : P) (z e t : S) (h : base z = r + e • q₀) :
     base (z + e*t) = r + e • (q₀ + base t) := by
   rw [add, mul, h, assoc, distrib]
-
-end Packed521
-
-namespace Packed521
 
 -- batch::verify_with stores each (R, P, s, e) before sampling a.
 structure Weighted (S P : Type) where
@@ -120,10 +108,6 @@ theorem batch_complete {S P : Type} [Add S] [Add P] [Zero S] [Zero P]
       simp only [List.foldr_cons]
       rw [add, mul, valid w (by simp), distrib, action, ih (fun v h => valid v (by simp [h]))]
   rw [← h, ← add, cancel, zero]
-
-end Packed521
-
-namespace Packed521
 
 -- The signature challenge uses the identical packed R before and after completion.
 theorem adaptor_complete {S P : Type} [Add S] [Add P] [Sub P]

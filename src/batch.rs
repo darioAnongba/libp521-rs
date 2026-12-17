@@ -48,12 +48,7 @@ fn verify_with(
         } else {
             let mut bytes = [0; 66];
             fill(&mut bytes)?;
-            bytes[0] &= 1;
-            // Fail closed on a bad source. Never reduce or retry.
-            scalar(&bytes)
-                .ok()
-                .filter(|a| *a != Scalar::ZERO)
-                .ok_or(Error::Random)?
+            coefficient(bytes)?
         };
         sum += a * s;
         terms.extend([(r.point(), a), (key.point(), a * e)]);
@@ -65,10 +60,39 @@ fn verify_with(
     Ok(())
 }
 
+fn coefficient(mut bytes: [u8; 66]) -> Result<Scalar> {
+    bytes[0] &= 1;
+    // Fail closed on a bad source. Never reduce or retry.
+    scalar(&bytes)
+        .ok()
+        .filter(|a| *a != Scalar::ZERO)
+        .ok_or(Error::Random)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::SigningKey;
+
+    #[test]
+    fn lean_wire_boundaries() {
+        for row in include_str!("../tests/vectors/wire.txt").lines() {
+            let fields: Vec<_> = row.split_whitespace().collect();
+            let [input, reduced, strict, weight] = fields[..] else {
+                panic!("bad vector")
+            };
+            let bytes: [u8; 66] = hex::decode(input).unwrap().try_into().unwrap();
+            assert_eq!(
+                hex::encode(crate::transcript::reduce(&bytes).to_bytes()),
+                reduced
+            );
+            assert_eq!(scalar(&bytes).is_ok(), strict == "yes");
+            let actual = coefficient(bytes)
+                .map(|a| hex::encode(a.to_bytes()))
+                .unwrap_or_else(|_| "-".into());
+            assert_eq!(actual, weight);
+        }
+    }
 
     #[test]
     fn draw_schedule_and_rejection() {

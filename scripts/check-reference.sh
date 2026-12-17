@@ -10,9 +10,12 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/p521.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 cd "$root"
 export LEAN_PATH="$tmp"
-for module in Field Shake Spec Packed; do
+for module in Field Shake Spec Packed ScalarBytes PackedBytes; do
     lean --root="$ref/lean" -o "$tmp/$module.olean" "$ref/lean/$module.lean"
 done
+lean -DwarningAsError=true --root=lean -o "$tmp/Invariants.olean" lean/Invariants.lean
+lean -DwarningAsError=true --run lean/Wire.lean > "$tmp/wire"
+diff -u tests/vectors/wire.txt "$tmp/wire"
 lean --run "$ref/lean/PackedVectors.lean" > "$tmp/shake256"
 cmp "$tmp/shake256" "$ref/testdata/packed66/shake256.txt"
 for name in session preprocess tweaked adaptor; do
