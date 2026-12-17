@@ -64,3 +64,15 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: rustfmt --edition=2024 --check scripts/ct/*.rs
       - run: scripts/check-ct.sh
+
+  wire-proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustfmt --edition=2024 --check verify/wire.rs
+      - run: cargo install --locked --version 0.68.0 kani-verifier
+      - run: cargo kani setup
+      - run: scripts/check-wire.sh
