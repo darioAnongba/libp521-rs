@@ -1,0 +1,117 @@
+use p521_bitcoin::{
+    Error, PublicKey, SigningKey,
+    hd::{Extended, HARDENED},
+    musig2::Roster,
+};
+
+fn vector(name: &str) -> Vec<u8> {
+    let (_, hex) = include_str!("vectors/shake256.txt")
+        .lines()
+        .filter_map(|s| s.split_once(' '))
+        .find(|v| v.0 == name)
+        .unwrap();
+    hex::decode(hex).unwrap()
+}
+fn key(n: u8) -> SigningKey {
+    let mut bytes = [0; 66];
+    bytes[65] = n;
+    SigningKey::from_bytes(&bytes).unwrap()
+}
+#[test]
+fn odd_y_schnorr() {
+    let sk = key(3);
+    let pk = sk.public_key();
+    assert_eq!(vector("public"), pk.to_bytes());
+    assert_eq!(pk.to_bytes()[0] >> 7, 1);
+    let mut aux = [0; 32];
+    aux[31] = 4;
+    let mut sig = sk.sign(b"libp521", &aux).unwrap();
+    assert_eq!(vector("signature"), sig);
+    assert!(pk.verify(b"", &sig).is_err());
+    sig[0] ^= 128;
+    assert!(pk.verify(b"libp521", &sig).is_err());
+    sig[66] = 2;
+    assert_eq!(pk.verify(b"libp521", &sig), Err(Error::Scalar));
+}
+#[test]
+fn exact_hd_path() {
+    let seed: [u8; 64] = std::array::from_fn(|i| i as u8);
+    let m = Extended::master(&seed).unwrap();
+    let h = m.child(HARDENED + 7).unwrap();
+    let n = h.child(42).unwrap();
+    for (name, node) in [("master", &m), ("hardened", &h), ("normal", &n)] {
+        let expected = vector(name);
+        assert_eq!(&expected[..66], &*node.key.to_bytes());
+        assert_eq!(expected[66..], node.chain);
+    }
+    let watch = h.neuter().child(42).unwrap();
+    assert_eq!(watch.key, n.neuter().key);
+    assert_eq!(watch.chain, n.chain);
+    assert_eq!(vector("normalPub"), watch.key.to_bytes());
+    assert!(matches!(watch.child(HARDENED), Err(Error::Hardened)));
+    for len in [31, 65] {
+        assert!(matches!(Extended::master(&vec![0; len]), Err(Error::Seed)));
+    }
+}
+#[test]
+fn strict_wire() {
+    for prefix in 0..=255 {
+        let mut bytes = [0; 66];
+        bytes[0] = prefix;
+        if prefix & 0x7e != 0 {
+            assert!(PublicKey::from_bytes(&bytes).is_err());
+        }
+        if prefix == 0 || prefix == 128 {
+            assert_eq!(PublicKey::from_bytes(&bytes).unwrap().to_bytes(), bytes);
+        }
+    }
+    let mut prime = [255; 66];
+    prime[0] = 1;
+    assert!(PublicKey::from_bytes(&prime).is_err());
+    assert!(SigningKey::from_bytes(&prime).is_err());
+    assert!(SigningKey::from_bytes(&[0; 66]).is_err());
+}
+#[test]
+fn three_party() {
+    let keys = [key(1), key(2), key(3)];
+    let pubs = keys.each_ref().map(SigningKey::public_key);
+    assert!(Roster::new(&pubs[..1]).is_err());
+    assert!(Roster::new(&[pubs[0], pubs[0]]).is_err());
+    let r = Roster::new(&pubs).unwrap();
+    let msg = [7; 32];
+    assert!(r.start(&key(4), msg).is_err());
+    let sessions = keys.each_ref().map(|k| r.start(k, msg).unwrap());
+    let pairs = sessions.each_ref().map(|s| s.public_nonce());
+    let mut shares = sessions.map(|s| s.sign(&pairs).unwrap());
+    let sig = r.combine(&msg, &pairs, &shares).unwrap();
+    r.public_key().verify(&msg, &sig).unwrap();
+    assert!(r.combine(&msg, &[pairs[0]; 3], &shares).is_err());
+    assert!(r.combine(&msg, &pairs, &shares[..2]).is_err());
+    shares[1][65] ^= 1;
+    assert!(r.combine(&msg, &pairs, &shares).is_err());
+}
+
+#[test]
+fn reject_substituted_nonce_and_infinite_column() {
+    let a = key(9);
+    let b = key(10);
+    let roster = Roster::new(&[a.public_key(), b.public_key()]).unwrap();
+    let session = roster.start(&a, [0; 32]).unwrap();
+    let own = session.public_nonce();
+    let mut opposite = own;
+    opposite[0] ^= 128;
+    assert!(matches!(session.sign(&[own, opposite]), Err(Error::Point)));
+    let next = roster.start(&a, [0; 32]).unwrap();
+    assert!(matches!(next.sign(&[own, opposite]), Err(Error::Session)));
+}
+
+#[test]
+fn normal_derivation_commutes_at_boundaries() {
+    let parent = Extended::master(&[1; 32]).unwrap();
+    for index in [0, 1, HARDENED - 1] {
+        let child = parent.child(index).unwrap().neuter();
+        let watch = parent.neuter().child(index).unwrap();
+        assert_eq!(child.key, watch.key);
+        assert_eq!(child.chain, watch.chain);
+    }
+}

@@ -1,0 +1,64 @@
+import Std
+set_option exponentiation.threshold 1024
+
+namespace Packed521
+
+def order : Nat :=
+  0x01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409
+
+-- transcript::reduce feeds two small values into a single-subtraction reducer.
+theorem inputs_bounded (x : Nat) (h : x < 2^528) :
+    x / 2^520 < 256 ∧ x % 2^520 < order ∧ 2^520 < order := by
+  unfold order
+  omega
+
+theorem reduce_exact (x : Nat) :
+    ((x / 2^520 * 2^520) % order + x % 2^520) % order = x % order := by
+  rw [Nat.mod_add_mod, Nat.mul_comm, Nat.div_add_mod]
+
+-- Model the first octet separately from the remaining 65 bytes.
+theorem packed_header (high parity : Nat) (hx : high < 2) (hy : parity < 2) :
+    let b := high + 128 * parity
+    b < 256 ∧ b / 128 = parity ∧ b % 128 = high ∧ b % 128 < 2 := by
+  dsimp
+  omega
+
+-- The group model assumes a homomorphism from scalars to generator multiples.
+section
+variable {S P : Type} [Add S] [Add P]
+variable (base : S → P) (add : ∀ a b, base (a + b) = base a + base b)
+
+include add in
+theorem normal_child (d t : S) (parent : P) (h : base d = parent) :
+    base (d + t) = parent + base t := by rw [add, h]
+
+variable [Mul S] [SMul S P] (mul : ∀ e d, base (e * d) = e • base d)
+
+include add mul in
+theorem signature (k e d : S) :
+    base (k + e * d) = base k + e • base d := by rw [add, mul]
+
+include add mul in
+theorem share (u v b e a d : S) :
+    base (u + b*v + e*a*d) = base u + b • base v + (e*a) • base d := by
+  rw [add, add, mul, mul]
+end
+end Packed521
+
+namespace Packed521
+
+-- If each share passed its equation, adding the responses gives the
+-- sum of the checked right-hand sides, for any number of participants.
+theorem combine {S P : Type} [Add S] [Add P] [Zero S] [Zero P]
+    (base : S → P) (zero : base 0 = 0)
+    (add : ∀ a b, base (a + b) = base a + base b)
+    (rows : List (S × P)) (valid : ∀ row ∈ rows, base row.1 = row.2) :
+    base (rows.foldr (fun row acc => row.1 + acc) 0) =
+      rows.foldr (fun row acc => row.2 + acc) 0 := by
+  induction rows with
+  | nil => exact zero
+  | cons row tail ih =>
+    simp only [List.foldr_cons]
+    rw [add, valid row (by simp), ih (fun r h => valid r (by simp [h]))]
+
+end Packed521

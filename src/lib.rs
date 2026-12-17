@@ -1,0 +1,131 @@
+//! Experimental libp521/v4 wallet primitives for synthetic keys only.
+//! Use [hd::Extended] to derive keys, [SigningKey] for Schnorr and
+//! [musig2::Roster] for message-bound, ordered MuSig2 sessions.
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+pub mod hd;
+pub mod musig2;
+mod transcript;
+
+use p521::{ProjectivePoint as Point, Scalar, elliptic_curve::sec1::ToSec1Point};
+use transcript::{draw, expand, scalar};
+use zeroize::Zeroizing;
+
+/// Failure to parse, derive, sign or verify.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Noncanonical scalar or a forbidden zero.
+    Scalar,
+    /// Invalid packed point or infinity.
+    Point,
+    /// Invalid seed length.
+    Seed,
+    /// Hardened derivation requires a private key.
+    Hardened,
+    /// Inconsistent participants, nonces or shares.
+    Session,
+    /// Operating system entropy unavailable.
+    Random,
+    /// Signature equation failed.
+    Verification,
+}
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "P-521 draft 4 error: {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+type Result<T> = core::result::Result<T, Error>;
+
+/// A finite public key, including its original sign.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublicKey(p521::PublicKey);
+
+impl PublicKey {
+    /// Decode a packed point. All-zero bytes encode a finite point.
+    pub fn from_bytes(bytes: &[u8; 66]) -> Result<Self> {
+        if bytes[0] & 0x7e != 0 {
+            return Err(Error::Point);
+        }
+        let mut sec = [0; 67];
+        sec[0] = 2 | (bytes[0] >> 7);
+        sec[1..].copy_from_slice(bytes);
+        sec[1] &= 1;
+        p521::PublicKey::from_sec1_bytes(&sec)
+            .map(Self)
+            .map_err(|_| Error::Point)
+    }
+    /// Encode parity from the canonical, uncompressed Y coordinate.
+    pub fn to_bytes(self) -> [u8; 66] {
+        let sec = self.0.to_sec1_point(false);
+        let mut out = [0; 66];
+        out.copy_from_slice(&sec.as_bytes()[1..67]);
+        out[0] |= (sec.as_bytes()[132] & 1) << 7;
+        out
+    }
+    fn point(self) -> Point {
+        self.0.to_projective()
+    }
+    fn finite(p: Point) -> Result<Self> {
+        p521::PublicKey::from_affine(p.to_affine())
+            .map(Self)
+            .map_err(|_| Error::Point)
+    }
+    /// Verify a packed Schnorr signature on arbitrary message bytes.
+    pub fn verify(self, msg: &[u8], signature: &[u8; 132]) -> Result<()> {
+        let (r, s) = signature.split_at(66);
+        let r = Self::from_bytes(r.try_into().unwrap())?;
+        let s = scalar(s.try_into().unwrap())?;
+        if Point::GENERATOR * s != r.point() + self.point() * challenge(r, self, msg) {
+            return Err(Error::Verification);
+        }
+        Ok(())
+    }
+}
+
+fn challenge(r: PublicKey, key: PublicKey, msg: &[u8]) -> Scalar {
+    draw("schnorr/challenge", &[&r.to_bytes(), &key.to_bytes(), msg])
+}
+
+fn checked(key: PublicKey, msg: &[u8], r: PublicKey, s: Scalar) -> Result<[u8; 132]> {
+    let mut sig = [0; 132];
+    sig[..66].copy_from_slice(&r.to_bytes());
+    sig[66..].copy_from_slice(&s.to_bytes());
+    key.verify(msg, &sig)?;
+    Ok(sig)
+}
+
+/// A nonzero secret scalar. Never log its exported bytes.
+pub struct SigningKey(p521::SecretKey);
+impl SigningKey {
+    /// Parse a canonical big-endian scalar.
+    pub fn from_bytes(bytes: &[u8; 66]) -> Result<Self> {
+        p521::SecretKey::from_slice(bytes)
+            .map(Self)
+            .map_err(|_| Error::Scalar)
+    }
+    /// Export sensitive key material.
+    pub fn to_bytes(&self) -> Zeroizing<[u8; 66]> {
+        Zeroizing::new(self.0.to_bytes().into())
+    }
+    fn secret(&self) -> Scalar {
+        *self.0.to_nonzero_scalar().as_ref()
+    }
+    /// Return the full public key.
+    pub fn public_key(&self) -> PublicKey {
+        PublicKey(self.0.public_key())
+    }
+    /// Sign with auxiliary randomness. Prefer fresh random bytes for every call.
+    pub fn sign(&self, msg: &[u8], aux: &[u8; 32]) -> Result<[u8; 132]> {
+        let key = self.public_key();
+        let mut w = self.to_bytes();
+        for (byte, mask) in w.iter_mut().zip(expand::<66>("schnorr/aux", &[aux])) {
+            *byte ^= mask;
+        }
+        let k = Zeroizing::new(draw("schnorr/nonce", &[&*w, &key.to_bytes(), msg]));
+        let r = PublicKey::finite(Point::GENERATOR * *k)?;
+        checked(key, msg, r, *k + challenge(r, key, msg) * self.secret())
+    }
+}

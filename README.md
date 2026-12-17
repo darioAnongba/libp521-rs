@@ -1,0 +1,61 @@
+# p521-bitcoin
+
+A Rust implementation of the [packed P-521 wallet draft](https://github.com/Roasbeef/libp521/blob/848ce8e45789d1e3e310203b5d0944752354abce/docs/wiki/specs/packed.md).
+Derive keys, sign messages and run a two-round MuSig2 session against the
+same byte vectors as the Go and Lean implementations.
+
+> [!WARNING]
+> **Research only.** Use synthetic keys. This unaudited draft can change
+> incompatibly. Never use it to secure funds. P-521 is a classical curve.
+
+## What works
+
+| Protocol | Rust API | Reference check |
+| --- | --- | --- |
+| Schnorr | `SigningKey::sign`, `PublicKey::verify` | Odd-Y key and exact 132-byte signature |
+| HD derivation | `Extended::master`, `child`, `neuter` | Private keys and chain codes along `m/7'/42`, public child at 42 |
+| MuSig2 | `Roster::new`, `start`, `Session::sign`, `combine` | Aggregate key, both nonce pairs, both shares and final signature |
+
+The [Delving Bitcoin proposal](https://delvingbitcoin.org/t/3723) adapts
+BIP 340, BIP 32 and BIP 327. This crate pins **libp521/v4** at
+[`848ce8e`](https://github.com/Roasbeef/libp521/tree/848ce8e45789d1e3e310203b5d0944752354abce).
+A 66-byte point keeps Y parity in its top bit. SHAKE256 draws use all
+528 bits before reduction. An HD expansion also supplies a 64-byte chain code.
+
+The [BDK prototype](https://github.com/shrincsnet/bdk-dev/blob/feat/p2mr/crates/p521/src/lib.rs)
+uses x-only keys and different hashes. Equal byte lengths do not imply
+compatibility. This crate has no consensus, script or wallet integration.
+
+## Try it
+
+```rust
+use p521_bitcoin::hd::{Extended, HARDENED};
+
+let master = Extended::master(&[42; 64])?;
+let account = master.child(HARDENED + 7)?;
+let watch = account.neuter().child(42)?;
+let signer = account.child(42)?.key;
+let message = b"packed P-521";
+let signature = signer.sign(message, &[0; 32])?; // fixed test input
+watch.key.verify(message, &signature)?;
+# Ok::<(), p521_bitcoin::Error>(())
+```
+
+Run `cargo test --locked --release` with stable Rust. See
+[the integration tests](tests/interop.rs) for a complete three-party round.
+
+## Scope and evidence
+
+MuSig2 currently requires an authenticated ordered roster and a known
+32-byte message. Each session draws fresh OS randomness and consumes its
+nonce pair even when signing fails. Shares and final signatures are checked
+before release. Tweaks, preprocessing, batch verification, adaptor signatures
+and extended-key envelopes remain open.
+
+[Lean invariants](lean/Invariants.lean) cover the scalar split, packed header
+and algebraic equations under explicit group assumptions. The
+[reference check](scripts/check-reference.sh) independently regenerates
+fixtures with upstream Lean. Neither check proves the Rust implementation
+correct or establishes timing safety.
+
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](./LICENSE)
