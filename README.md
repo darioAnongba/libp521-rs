@@ -52,7 +52,9 @@ roster or `Reservation::new` before the roster is available. Each draws fresh
 OS randomness. Claiming and signing consume their inputs even on failure.
 Check the roster, tweaks, aggregate key and message before signing.
 
-Batch verification, adaptor signatures and extended-key envelopes remain open.
+Use `batch::verify` only on public inputs. Multi-signature batches use fresh
+random weights and probabilistic verification. Adaptor signatures and
+extended-key envelopes remain open.
 
 [Lean invariants](lean/Invariants.lean) cover the scalar split, packed header
 and algebraic equations under explicit group assumptions. The

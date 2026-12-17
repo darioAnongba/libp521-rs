@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod batch;
 pub mod hd;
 pub mod musig2;
 mod transcript;
@@ -75,14 +76,20 @@ impl PublicKey {
     }
     /// Verify a packed Schnorr signature on arbitrary message bytes.
     pub fn verify(self, msg: &[u8], signature: &[u8; 132]) -> Result<()> {
-        let (r, s) = signature.split_at(66);
-        let r = Self::from_bytes(r.try_into().unwrap())?;
-        let s = scalar(s.try_into().unwrap())?;
+        let (r, s) = parse_signature(signature)?;
         if Point::GENERATOR * s != r.point() + self.point() * challenge(r, self, msg) {
             return Err(Error::Verification);
         }
         Ok(())
     }
+}
+
+fn parse_signature(bytes: &[u8; 132]) -> Result<(PublicKey, Scalar)> {
+    let (r, s) = bytes.split_at(66);
+    Ok((
+        PublicKey::from_bytes(r.try_into().unwrap())?,
+        scalar(s.try_into().unwrap())?,
+    ))
 }
 
 fn challenge(r: PublicKey, key: PublicKey, msg: &[u8]) -> Scalar {

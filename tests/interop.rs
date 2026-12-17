@@ -168,3 +168,41 @@ fn mix_early_preprocessed_and_bound_nonces() {
     assert!(roster.combine(&[0; 32], &pairs, &shares).is_err());
     roster.combine(&msg, &pairs, &shares).unwrap();
 }
+
+#[test]
+fn batch_includes_musig_signature() {
+    use p521_bitcoin::batch::{self, Item};
+
+    let session = include_str!("vectors/session.txt");
+    let get = |field| {
+        session
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(' ')?;
+                (name == field).then(|| hex::decode(value).unwrap())
+            })
+            .unwrap()
+    };
+    let mut msg = [0; 32];
+    msg[31] = 1;
+    let mut items = [
+        Item {
+            key: key(3).public_key(),
+            message: b"libp521",
+            signature: &vector("signature").try_into().unwrap(),
+        },
+        Item {
+            key: PublicKey::from_bytes(&get("aggregate").try_into().unwrap()).unwrap(),
+            message: &msg,
+            signature: &get("combined").try_into().unwrap(),
+        },
+    ];
+    assert!(batch::verify(&[]).is_err());
+    batch::verify(&items).unwrap();
+    for i in 0..items.len() {
+        let original = items[i].message;
+        items[i].message = b"changed";
+        assert_eq!(batch::verify(&items), Err(Error::Verification));
+        items[i].message = original;
+    }
+}

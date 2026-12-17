@@ -85,3 +85,40 @@ theorem tweak_correction {S P : Type} [Add S] [Add P] [Mul S] [SMul S P]
   rw [add, mul, h, assoc, distrib]
 
 end Packed521
+
+namespace Packed521
+
+-- batch::verify_with stores each (R, P, s, e) before sampling a.
+structure Weighted (S P : Type) where
+  r : P
+  key : P
+  s : S
+  e : S
+  a : S
+
+-- Algebraic completeness for arbitrary fixed weights. This says nothing
+-- about the probability of accepting a batch containing invalid signatures.
+theorem batch_complete {S P : Type} [Add S] [Add P] [Zero S] [Zero P]
+    [Mul S] [SMul S P] [Neg S]
+    (base : S → P) (zero : base 0 = 0)
+    (add : ∀ a b, base (a + b) = base a + base b)
+    (mul : ∀ a s, base (a * s) = a • base s)
+    (distrib : ∀ (a : S) (p q : P), a • (p + q) = a • p + a • q)
+    (action : ∀ (a b : S) (p : P), a • (b • p) = (a*b) • p)
+    (cancel : ∀ s : S, s + -s = 0)
+    (rows : List (Weighted S P))
+    (valid : ∀ w ∈ rows, base w.s = w.r + w.e • w.key) :
+    let sum := rows.foldr (fun w z => w.a*w.s + z) 0
+    let rhs := rows.foldr (fun w q => (w.a • w.r + (w.a*w.e) • w.key) + q) 0
+    rhs + base (-sum) = 0 := by
+  intro sum rhs
+  have h : base sum = rhs := by
+    unfold sum rhs
+    induction rows with
+    | nil => exact zero
+    | cons w tail ih =>
+      simp only [List.foldr_cons]
+      rw [add, mul, valid w (by simp), distrib, action, ih (fun v h => valid v (by simp [h]))]
+  rw [← h, ← add, cancel, zero]
+
+end Packed521
