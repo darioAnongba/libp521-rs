@@ -15,7 +15,7 @@ for module in Field Shake Spec Packed; do
 done
 lean --run "$ref/lean/PackedVectors.lean" > "$tmp/shake256"
 cmp "$tmp/shake256" "$ref/testdata/packed66/shake256.txt"
-for name in session preprocess tweaked; do
+for name in session preprocess tweaked adaptor; do
     lean --run "$ref/lean/PackedVectors.lean" "$name" > "$tmp/$name"
     cmp "$tmp/$name" "tests/vectors/$name.txt"
     cmp "$tmp/$name" "$ref/testdata/packed66/$name.txt"

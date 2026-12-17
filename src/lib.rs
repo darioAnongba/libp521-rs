@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod adaptor;
 pub mod batch;
 pub mod hd;
 pub mod musig2;
@@ -96,10 +97,15 @@ fn challenge(r: PublicKey, key: PublicKey, msg: &[u8]) -> Scalar {
     draw("schnorr/challenge", &[&r.to_bytes(), &key.to_bytes(), msg])
 }
 
-fn checked(key: PublicKey, msg: &[u8], r: PublicKey, s: Scalar) -> Result<[u8; 132]> {
+fn encode_signature(r: PublicKey, s: Scalar) -> [u8; 132] {
     let mut sig = [0; 132];
     sig[..66].copy_from_slice(&r.to_bytes());
     sig[66..].copy_from_slice(&s.to_bytes());
+    sig
+}
+
+fn checked(key: PublicKey, msg: &[u8], r: PublicKey, s: Scalar) -> Result<[u8; 132]> {
+    let sig = encode_signature(r, s);
     key.verify(msg, &sig)?;
     Ok(sig)
 }
@@ -124,13 +130,18 @@ impl SigningKey {
     pub fn public_key(&self) -> PublicKey {
         PublicKey(self.0.public_key())
     }
-    /// Sign with auxiliary randomness. Prefer fresh random bytes for every call.
-    pub fn sign(&self, msg: &[u8], aux: &[u8; 32]) -> Result<[u8; 132]> {
-        let key = self.public_key();
+    fn masked_secret(&self, aux: &[u8; 32]) -> Zeroizing<[u8; 66]> {
         let mut w = self.to_bytes();
         for (byte, mask) in w.iter_mut().zip(expand::<66>("schnorr/aux", &[aux])) {
             *byte ^= mask;
         }
+        w
+    }
+
+    /// Sign with auxiliary randomness. Prefer fresh random bytes for every call.
+    pub fn sign(&self, msg: &[u8], aux: &[u8; 32]) -> Result<[u8; 132]> {
+        let key = self.public_key();
+        let w = self.masked_secret(aux);
         let k = Zeroizing::new(draw("schnorr/nonce", &[&*w, &key.to_bytes(), msg]));
         let r = PublicKey::finite(Point::GENERATOR * *k)?;
         checked(key, msg, r, *k + challenge(r, key, msg) * self.secret())

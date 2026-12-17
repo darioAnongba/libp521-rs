@@ -36,7 +36,8 @@ The script compiles the upstream Lean oracle in a temporary directory.
 It checks the full outputs against upstream `testdata/packed66` and
 compares our fixtures without rewriting them. We use the first six rows
 of `shake256.txt` and every row of `session.txt`, `preprocess.txt` and
-`tweaked.txt`. These exercise all three nonce modes with 32-byte messages.
+`tweaked.txt` for MuSig2. The complete `adaptor.txt` covers both commitment
+parities, verified completion and extraction.
 
 When changing profiles, update the pin, transcript, proofs and fixtures
 together. Document the incompatibility and retain rejection tests. Never

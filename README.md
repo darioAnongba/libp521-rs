@@ -13,6 +13,7 @@ same byte vectors as the Go and Lean implementations.
 | Protocol | Rust API | Reference check |
 | --- | --- | --- |
 | Schnorr | `SigningKey::sign`, `PublicKey::verify` | Odd-Y key and exact 132-byte signature |
+| Adaptor signatures | `SigningKey::pre_sign`, `PreSignature::adapt`, `extract` | Both commitment parities, completed signature and recovered secret |
 | HD derivation | `Extended::master`, `child`, `neuter` | Private keys and chain codes along `m/7'/42`, public child at 42 |
 | MuSig2 | `Roster::new`, `start`, `Session::sign`, `combine` | Aggregate key, both nonce pairs, both shares and final signature |
 
@@ -53,8 +54,9 @@ OS randomness. Claiming and signing consume their inputs even on failure.
 Check the roster, tweaks, aggregate key and message before signing.
 
 Use `batch::verify` only on public inputs. Multi-signature batches use fresh
-random weights and probabilistic verification. Adaptor signatures and
-extended-key envelopes remain open.
+random weights and probabilistic verification. Adaptor completion reveals
+the dedicated adaptor secret to anyone holding both signatures. Extended-key
+envelopes remain outside the API.
 
 [Lean invariants](lean/Invariants.lean) cover the scalar split, packed header
 and algebraic equations under explicit group assumptions. The

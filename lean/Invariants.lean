@@ -122,3 +122,23 @@ theorem batch_complete {S P : Type} [Add S] [Add P] [Zero S] [Zero P]
   rw [← h, ← add, cancel, zero]
 
 end Packed521
+
+namespace Packed521
+
+-- The signature challenge uses the identical packed R before and after completion.
+theorem adaptor_complete {S P : Type} [Add S] [Add P] [Sub P]
+    (base : S → P) (add : ∀ a b, base (a + b) = base a + base b)
+    (assoc : ∀ a b c : P, a + b + c = a + (b + c))
+    (comm : ∀ a b : P, a + b = b + a)
+    (cancel : ∀ a b : P, a - b + b = a)
+    (r ep : P) (z t : S) (pre : base z = r - base t + ep) :
+    base (z + t) = r + ep := by
+  rw [add, pre, assoc, comm ep, ← assoc, cancel]
+
+-- Canonical big-endian responses, including wraparound at the P-521 order.
+theorem extract_after_adapt (z t : Nat) (hz : z < order) (ht : t < order) :
+    ((z + t) % order + order - z) % order = t := by
+  unfold order at *
+  omega
+
+end Packed521
