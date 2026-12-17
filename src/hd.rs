@@ -25,9 +25,8 @@ fn split(tag: &str, parts: &[&[u8]]) -> (Scalar, [u8; 64]) {
     )
 }
 fn private(secret: Scalar, chain: [u8; 64]) -> Result<Extended<SigningKey>> {
-    let bytes = Zeroizing::new(secret.to_bytes().into());
     Ok(Extended {
-        key: SigningKey::from_bytes(&bytes)?,
+        key: SigningKey::from_scalar(secret)?,
         chain,
     })
 }

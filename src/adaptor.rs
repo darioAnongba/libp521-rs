@@ -5,6 +5,7 @@ use crate::{
     Error, Point, PublicKey, Result, Scalar, SigningKey, challenge, checked, draw,
     encode_signature, parse_signature,
 };
+use p521::elliptic_curve::subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 /// A nonzero scalar intended to be revealed by completion.
@@ -48,7 +49,7 @@ impl SigningKey {
                 msg,
             ],
         ));
-        if *k == Scalar::ZERO {
+        if super::accepted(k.ct_eq(&Scalar::ZERO)) {
             return Err(Error::Scalar);
         }
         let r = PublicKey::finite(Point::GENERATOR * *k + adaptor.point())?;
@@ -75,13 +76,13 @@ impl PreSignature {
 
     /// Verify zG = R - T + eP, excluding zero signing nonces.
     pub fn verify(&self, key: PublicKey, msg: &[u8], adaptor: PublicKey) -> Result<()> {
-        if self.r == adaptor
-            || Point::GENERATOR * self.z
-                != self.r.point() - adaptor.point() + key.point() * challenge(self.r, key, msg)
-        {
+        if self.r == adaptor {
             return Err(Error::Verification);
         }
-        Ok(())
+        super::equation(
+            Point::GENERATOR * self.z,
+            self.r.point() - adaptor.point() + key.point() * challenge(self.r, key, msg),
+        )
     }
 
     /// Check the secret against the intended point and verify both equations.
@@ -93,9 +94,7 @@ impl PreSignature {
         adaptor: PublicKey,
         secret: &AdaptorSecret,
     ) -> Result<[u8; 132]> {
-        if secret.point() != adaptor {
-            return Err(Error::Verification);
-        }
+        super::equation(Point::GENERATOR * secret.0.secret(), adaptor.point())?;
         self.verify(key, msg, adaptor)?;
         checked(key, msg, self.r, self.z + secret.0.secret())
     }
@@ -114,11 +113,8 @@ impl PreSignature {
         }
         self.verify(key, msg, adaptor)?;
         key.verify(msg, signature)?;
-        let bytes = Zeroizing::new((s - self.z).to_bytes().into());
-        let secret = AdaptorSecret::from_bytes(&bytes)?;
-        if secret.point() != adaptor {
-            return Err(Error::Verification);
-        }
+        let secret = AdaptorSecret(SigningKey::from_scalar(s - self.z)?);
+        super::equation(Point::GENERATOR * secret.0.secret(), adaptor.point())?;
         Ok(secret)
     }
 }

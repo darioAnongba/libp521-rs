@@ -206,3 +206,25 @@ fn batch_includes_musig_signature() {
         items[i].message = original;
     }
 }
+
+#[test]
+fn private_import_strict_at_scalar_boundaries() {
+    for row in include_str!("vectors/wire.txt").lines() {
+        let mut fields = row.split_whitespace();
+        let bytes: [u8; 66] = hex::decode(fields.next().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let canonical = fields.nth(1).unwrap() == "yes";
+        match SigningKey::from_bytes(&bytes) {
+            Ok(key) => {
+                assert!(canonical && bytes != [0; 66]);
+                assert_eq!(*key.to_bytes(), bytes);
+            }
+            Err(e) => {
+                assert_eq!(e, Error::Scalar);
+                assert!(!canonical || bytes == [0; 66]);
+            }
+        }
+    }
+}

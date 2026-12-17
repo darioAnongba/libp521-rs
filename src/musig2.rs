@@ -275,10 +275,10 @@ impl Round {
     fn verify(&self, roster: &Roster, i: usize, s: Scalar) -> Result<()> {
         let (u, v) = self.pairs[i];
         let (p, a) = roster.members[i];
-        if Point::GENERATOR * s != u + v * self.b + p.point() * (self.e * a) {
-            return Err(Error::Verification);
-        }
-        Ok(())
+        super::equation(
+            Point::GENERATOR * s,
+            u + v * self.b + p.point() * (self.e * a),
+        )
     }
 }
 impl Session<'_> {

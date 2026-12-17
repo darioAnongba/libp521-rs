@@ -11,7 +11,13 @@ pub mod hd;
 pub mod musig2;
 mod transcript;
 
-use p521::{ProjectivePoint as Point, Scalar, elliptic_curve::sec1::ToSec1Point};
+use p521::{
+    NonZeroScalar, ProjectivePoint as Point, Scalar,
+    elliptic_curve::{
+        sec1::ToSec1Point,
+        subtle::{Choice, ConstantTimeEq, CtOption},
+    },
+};
 use transcript::{draw, expand, scalar};
 use zeroize::Zeroizing;
 
@@ -40,6 +46,19 @@ impl core::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 type Result<T> = core::result::Result<T, Error>;
+
+// Only the final validity bit may affect control flow on secret paths.
+fn accepted(choice: Choice) -> bool {
+    bool::from(choice)
+}
+
+fn equation(lhs: Point, rhs: Point) -> Result<()> {
+    if accepted(lhs.ct_eq(&rhs)) {
+        Ok(())
+    } else {
+        Err(Error::Verification)
+    }
+}
 
 /// A finite public key, including its original sign.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,10 +97,10 @@ impl PublicKey {
     /// Verify a packed Schnorr signature on arbitrary message bytes.
     pub fn verify(self, msg: &[u8], signature: &[u8; 132]) -> Result<()> {
         let (r, s) = parse_signature(signature)?;
-        if Point::GENERATOR * s != r.point() + self.point() * challenge(r, self, msg) {
-            return Err(Error::Verification);
-        }
-        Ok(())
+        equation(
+            Point::GENERATOR * s,
+            r.point() + self.point() * challenge(r, self, msg),
+        )
     }
 }
 
@@ -111,28 +130,41 @@ fn checked(key: PublicKey, msg: &[u8], r: PublicKey, s: Scalar) -> Result<[u8; 1
 }
 
 /// A nonzero secret scalar. Never log its exported bytes.
-pub struct SigningKey(p521::SecretKey);
+pub struct SigningKey(Zeroizing<NonZeroScalar>);
 impl SigningKey {
     /// Parse a canonical big-endian scalar.
     pub fn from_bytes(bytes: &[u8; 66]) -> Result<Self> {
-        p521::SecretKey::from_slice(bytes)
-            .map(Self)
-            .map_err(|_| Error::Scalar)
+        Self::checked_scalar(NonZeroScalar::from_repr((*bytes).into()))
+    }
+
+    // Combine canonicality and nonzero checks before a single validity exit.
+    fn checked_scalar(value: CtOption<NonZeroScalar>) -> Result<Self> {
+        let valid = value.is_some();
+        let d = Zeroizing::new(value.unwrap_or(NonZeroScalar::new(Scalar::ONE).unwrap()));
+        if !accepted(valid) {
+            return Err(Error::Scalar);
+        }
+        Ok(Self(d))
+    }
+
+    fn from_scalar(d: Scalar) -> Result<Self> {
+        Self::checked_scalar(NonZeroScalar::new(d))
     }
     /// Export sensitive key material.
     pub fn to_bytes(&self) -> Zeroizing<[u8; 66]> {
-        Zeroizing::new(self.0.to_bytes().into())
+        Zeroizing::new(self.secret().to_bytes().into())
     }
     fn secret(&self) -> Scalar {
-        *self.0.to_nonzero_scalar().as_ref()
+        **self.0
     }
     /// Return the full public key.
     pub fn public_key(&self) -> PublicKey {
-        PublicKey(self.0.public_key())
+        PublicKey(p521::PublicKey::from_secret_scalar(&self.0))
     }
     fn masked_secret(&self, aux: &[u8; 32]) -> Zeroizing<[u8; 66]> {
         let mut w = self.to_bytes();
-        for (byte, mask) in w.iter_mut().zip(expand::<66>("schnorr/aux", &[aux])) {
+        let mask = Zeroizing::new(expand::<66>("schnorr/aux", &[aux]));
+        for (byte, mask) in w.iter_mut().zip(mask.iter()) {
             *byte ^= mask;
         }
         w

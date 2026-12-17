@@ -25,7 +25,11 @@ pub(super) fn expand<const N: usize>(tag: &str, parts: &[&[u8]]) -> [u8; N] {
 }
 
 pub(super) fn scalar(bytes: &[u8; 66]) -> Result<Scalar> {
-    Option::from(Scalar::from_bytes(&(*bytes).into())).ok_or(Error::Scalar)
+    let value = Scalar::from_bytes(&(*bytes).into());
+    if !super::accepted(value.is_some()) {
+        return Err(Error::Scalar);
+    }
+    Ok(value.unwrap_or(Scalar::ZERO))
 }
 
 // RustCrypto's Reduce subtracts at most once. Split off the first
