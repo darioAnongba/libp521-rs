@@ -116,19 +116,66 @@ theorem coefficient_exact (bs : Bytes) : batchWeight bs = coefficient bs := by
   · simp [batchWeight, coefficient, h, guard]
     rfl
 
+-- Incremental framing, in the order used by transcript::expand. Model
+-- lengths as natural numbers representable by the eight-byte framing.
+def absorb (h data : Bytes) := (h ++ be 8 data.size) ++ data
+
+def transcript (s : Profile) (len : Nat) (label : String) (parts : List Bytes) :=
+  let init := [text "libp521/v4", text s.id, text label].foldl absorb #[]
+  s.expand (parts.foldl absorb (init ++ be 8 len)) len
+
+theorem transcript_exact (s : Profile) (len : Nat) (label : String) (parts : List Bytes) :
+    transcript s len label parts = derive s len label parts := by
+  have step : absorb = fun h data => h ++ frame data := by
+    funext h data
+    simp [absorb, frame, Array.append_assoc]
+  simp [transcript, step, derive]
+
 def scalarDraw (s : Profile) (label : String) (parts : List Bytes) :=
-  splitReduce (derive s 66 label parts)
+  splitReduce (transcript s 66 label parts)
 
 -- The only XOF hypothesis here concerns output length, not randomness.
 def Width (s : Profile) := ∀ input len, (s.expand input len).size = len
 
+-- A loop with one output byte per iteration can be measured without
+-- reasoning about the contents of the permutation lanes.
+private theorem countEach {α β : Type} (measure : β → Nat)
+    (step : α → β → Id (ForInStep β))
+    (grows : ∀ a b, (step a b).run = .yield (step a b).run.value ∧
+      measure (step a b).run.value = measure b + 1)
+    (xs : List α) (init : β) :
+    measure (forIn xs init step).run = xs.length + measure init := by
+  induction xs generalizing init with
+  | nil => simp
+  | cons x xs ih =>
+    have h := grows x init
+    cases e : step x init with
+    | done _ => simp [Id.run,e] at h
+    | yield next =>
+      have size : measure next = measure init + 1 := by
+        simpa only [Id.run,e,ForInStep.value] using h.2
+      simp only [List.forIn_cons,e,bind,Id.run]
+      simp only [Id.run] at ih
+      rw [ih next, size, List.length_cons]
+      omega
+
+theorem shake_width : Width shake := by
+  intro msg size
+  change (shake256 msg size).size = size
+  simp only [shake256, Id.run, bind, pure, Std.Legacy.Range.forIn_eq_forIn_range']
+  apply Eq.trans (countEach (fun s : Array UInt64 × Bytes => s.2.size) _ _ _ _)
+  · simp [Std.Legacy.Range.size]
+  · intro i s
+    split <;> simp [Id.run,ForInStep.value]
+
 theorem hash_exact (s : Profile) (width : Width s) (label : String) (parts : List Bytes) :
-    scalarDraw s label parts = hash s label parts :=
-  split_correct _ (width _ _)
+    scalarDraw s label parts = hash s label parts := by
+  rw [scalarDraw, transcript_exact]
+  exact split_correct _ (width _ _)
 
 def signBytes (s : Profile) (d : Nat) (msg aux : Bytes) :=
   let pk := pack (base d)
-  let w := (be 66 d).zipWith (· ^^^ ·) (derive s 66 "schnorr/aux" [aux])
+  let w := (be 66 d).zipWith (· ^^^ ·) (transcript s 66 "schnorr/aux" [aux])
   let k := scalarDraw s "schnorr/nonce" [w,pk,msg]
   let r := pack (base k)
   let e := scalarDraw s "schnorr/challenge" [r,pk,msg]
@@ -136,14 +183,14 @@ def signBytes (s : Profile) (d : Nat) (msg aux : Bytes) :=
 
 theorem sign_bytes_exact (s : Profile) (width : Width s) (d : Nat) (msg aux : Bytes) :
     signBytes s d msg aux = schnorr s d msg aux := by
-  simp only [signBytes, hash_exact s width, schnorr, response]
+  simp only [signBytes, transcript_exact, hash_exact s width, schnorr, response]
 
 -- Model failure before release as well as the successful response.
 def checked (s : Profile) (sk msg aux : Bytes) : Option Bytes := do
   let pk ← publicX sk
   guard (aux.size = 32)
   let d := num sk
-  let w := (be 66 d).zipWith (· ^^^ ·) (derive s 66 "schnorr/aux" [aux])
+  let w := (be 66 d).zipWith (· ^^^ ·) (transcript s 66 "schnorr/aux" [aux])
   guard (scalarDraw s "schnorr/nonce" [w,pk,msg] ≠ 0)
   let sig := signBytes s d msg aux
   guard (verify s pk msg sig)
@@ -151,15 +198,16 @@ def checked (s : Profile) (sk msg aux : Bytes) : Option Bytes := do
 
 theorem checked_exact (s : Profile) (width : Width s) (sk msg aux : Bytes) :
     checked s sk msg aux = signChecked s sk msg aux := by
-  simp only [checked, hash_exact s width, sign_bytes_exact s width, signChecked]
+  simp only [checked, transcript_exact, hash_exact s width, sign_bytes_exact s width, signChecked]
 
 def expandNode (s : Profile) (tag : String) (parts : List Bytes) :=
-  let block := derive s 130 tag parts
+  let block := transcript s 130 tag parts
   (splitReduce (block.extract 0 66), block.extract 66 130)
 
 theorem expand_exact (s : Profile) (width : Width s) (tag : String) (parts : List Bytes) :
-    expandNode s tag parts = split s tag parts :=
-  (hd s tag parts (width _ _)).1
+    expandNode s tag parts = split s tag parts := by
+  rw [expandNode, transcript_exact]
+  exact (hd s tag parts (width _ _)).1
 
 def childStep (s : Profile) (parent : Nat × Bytes) (i : Nat) : Option (Nat × Bytes) := do
   guard (i < 2^32)
@@ -179,6 +227,15 @@ theorem private_path_exact (s : Profile) (width : Width s) (root : Nat × Bytes)
     simp only [childStep, expand_exact s width, privateChild, child]
     rfl
   rw [step]
+
+-- Instantiate the generic results for the pinned executable SHAKE model.
+theorem checked_shake (sk msg aux : Bytes) :
+    checked shake sk msg aux = signChecked shake sk msg aux :=
+  checked_exact shake shake_width sk msg aux
+
+theorem path_shake (root : Nat × Bytes) (indices : List Nat) :
+    walk (childStep shake) root indices = walk (privateChild shake) root indices :=
+  private_path_exact shake shake_width root indices
 
 def hex (bs : Bytes) : String := Id.run do
   let digits := "0123456789abcdef".toList.toArray

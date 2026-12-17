@@ -15,7 +15,8 @@ for module in Field Shake Spec Packed ScalarBytes PackedBytes Drafts MuSigExtens
 done
 lean -DwarningAsError=true lean/Generator.lean
 lean -DwarningAsError=true --root=lean -o "$tmp/Invariants.olean" lean/Invariants.lean
-lean -DwarningAsError=true --run lean/Wire.lean > "$tmp/wire"
+lean -DwarningAsError=true --root=lean -o "$tmp/Wire.olean" --run lean/Wire.lean > "$tmp/wire"
+lean -DwarningAsError=true lean/Nonces.lean
 diff -u tests/vectors/wire.txt "$tmp/wire"
 # Check the full protocol model (including verification and failure paths)
 # and the independent success-only packed arithmetic model.
