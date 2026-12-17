@@ -49,6 +49,8 @@ pub struct Session<'a> {
 fn entropy() -> Result<Zeroizing<[u8; 32]>> {
     let mut fresh = Zeroizing::new([0; 32]);
     getrandom::fill(&mut *fresh).map_err(|_| Error::Random)?;
+    #[cfg(p521_ct)]
+    ct_probe::secret(&mut *fresh);
     Ok(fresh)
 }
 

@@ -49,6 +49,8 @@ type Result<T> = core::result::Result<T, Error>;
 
 // Only the final validity bit may affect control flow on secret paths.
 fn accepted(choice: Choice) -> bool {
+    #[cfg(p521_ct)]
+    let choice = ct_probe::public(choice);
     bool::from(choice)
 }
 
@@ -90,7 +92,11 @@ impl PublicKey {
         self.0.to_projective()
     }
     fn finite(p: Point) -> Result<Self> {
-        p521::PublicKey::from_affine(p.to_affine())
+        let affine = p.to_affine();
+        // Only the normalized public commitment/key, never projective Z.
+        #[cfg(p521_ct)]
+        let affine = ct_probe::public(affine);
+        p521::PublicKey::from_affine(affine)
             .map(Self)
             .map_err(|_| Error::Point)
     }
@@ -159,7 +165,10 @@ impl SigningKey {
     }
     /// Return the full public key.
     pub fn public_key(&self) -> PublicKey {
-        PublicKey(p521::PublicKey::from_secret_scalar(&self.0))
+        let key = PublicKey(p521::PublicKey::from_secret_scalar(&self.0));
+        #[cfg(p521_ct)]
+        let key = ct_probe::public(key);
+        key
     }
     fn masked_secret(&self, aux: &[u8; 32]) -> Zeroizing<[u8; 66]> {
         let mut w = self.to_bytes();

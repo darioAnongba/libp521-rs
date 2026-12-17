@@ -16,3 +16,27 @@ reproducer. Keep private keys and real wallet data out of reports.
   allow recovery of the parent secret.
 - Selected buffers use zeroization. Copies, compiler temporaries, timing
   behavior and fault resistance have not been audited.
+
+## Secret-dependent control flow
+
+Signing, private derivation and adaptor completion use the regular RustCrypto
+group operations. Only public batch verification opts into variable-time
+multiscalar multiplication. Treat message lengths, derivation indices,
+roster membership and order, public keys and commitments as public.
+Secret parsing combines range and nonzero checks before its validity exit.
+Zero nonces, infinity and failed self-checks are observable errors.
+
+Run `scripts/check-ct.sh` on Linux with Valgrind, its headers and a C compiler.
+The test-only driver first requires Memcheck to catch an intentional branch.
+It marks synthetic secret key bytes, seeds, auxiliary data, adaptor secrets
+and fresh nonce entropy undefined, and exercises optimized signing, HD,
+adaptor and MuSig2 code. The instrumented build marks normalized public keys,
+public commitments and final predicate bits defined. It keeps responses
+marked through self-verification. No suppressions are installed.
+
+This tests data-dependent branches and addresses in executed paths for one
+compiler and target. It cannot certify constant-time behavior, rule out
+operand-dependent instruction latency, model all microarchitectural effects
+or cover a production binary whose optimization differs. Recheck after
+changes to arithmetic, compiler, features or target. The C shim and Rust
+FFI are compiled separately for this check only.
