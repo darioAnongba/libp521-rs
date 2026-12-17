@@ -292,3 +292,26 @@ fn all_zero_peer_pair_is_finite() {
     let s = session.sign(&pairs).unwrap();
     r.verify_share(&msg, &pairs, 0, &s).unwrap();
 }
+
+#[test]
+fn compact_transport_preserves_v4_and_rejects_aliases() {
+    use p521_bitcoin::compact::CompactSignature;
+    let sig: [u8; 132] = vector("signature").try_into().unwrap();
+    let short = CompactSignature::from_signature(&sig).unwrap().to_bytes();
+    assert_eq!(short[0], sig[0] | (sig[66] << 1));
+    let restored = CompactSignature::from_bytes(&short).unwrap().to_signature();
+    assert_eq!(sig, restored);
+    key(3).public_key().verify(b"libp521", &restored).unwrap();
+    for bit in 2..=6 {
+        let mut bad = short;
+        bad[0] |= 1 << bit;
+        assert!(CompactSignature::from_bytes(&bad).is_err());
+    }
+    let mut bad = short;
+    bad[0] |= 2;
+    bad[66..].fill(255);
+    assert_eq!(CompactSignature::from_bytes(&bad), Err(Error::Scalar));
+    let mut bad = sig;
+    bad[0] |= 2;
+    assert!(CompactSignature::from_signature(&bad).is_err());
+}

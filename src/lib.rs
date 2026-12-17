@@ -7,6 +7,7 @@
 
 pub mod adaptor;
 pub mod batch;
+pub mod compact;
 pub mod hd;
 pub mod musig2;
 mod transcript;

@@ -66,3 +66,28 @@ impl Origin {
         })
     }
 }
+
+// Optional local transport, outside the libp521 transcript. Bit 1 of
+// the commitment header carries the single high bit of the response.
+pub(crate) fn squeeze(sig: &[u8; 132]) -> Option<[u8; 131]> {
+    if sig[0] & 0x7e != 0 || sig[66] > 1 {
+        return None;
+    }
+    let mut raw = [0; 131];
+    raw[..66].copy_from_slice(&sig[..66]);
+    raw[0] |= sig[66] << 1;
+    raw[66..].copy_from_slice(&sig[67..]);
+    Some(raw)
+}
+
+pub(crate) fn restore(raw: &[u8; 131]) -> Option<[u8; 132]> {
+    if raw[0] & 0x7c != 0 {
+        return None;
+    }
+    let mut sig = [0; 132];
+    sig[..66].copy_from_slice(&raw[..66]);
+    sig[0] &= 0x81;
+    sig[66] = (raw[0] >> 1) & 1;
+    sig[67..].copy_from_slice(&raw[66..]);
+    Some(sig)
+}

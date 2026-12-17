@@ -64,3 +64,26 @@ fn depth_never_wraps() {
         );
     }
 }
+
+#[kani::proof]
+fn compact_preserves_full_signature() {
+    let sig: [u8; 132] = kani::any();
+    let compact = wire::squeeze(&sig);
+    assert_eq!(
+        compact.is_some(),
+        matches!(sig[0], 0 | 1 | 128 | 129) && sig[66] < 2
+    );
+    if let Some(short) = compact {
+        assert_eq!(wire::restore(&short), Some(sig));
+    }
+}
+
+#[kani::proof]
+fn compact_has_one_encoding() {
+    let raw: [u8; 131] = kani::any();
+    let restored = wire::restore(&raw);
+    assert_eq!(restored.is_some(), raw[0] % 128 < 4);
+    if let Some(sig) = restored {
+        assert_eq!(wire::squeeze(&sig), Some(raw));
+    }
+}

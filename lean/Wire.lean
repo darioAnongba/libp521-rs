@@ -23,6 +23,13 @@ theorem reconstruct (b : UInt8) (valid : b &&& 0x7e = 0) :
   dsimp
   bv_decide
 
+-- Local transport only. Restore the original header before hashing.
+theorem compact_roundtrip (r s : UInt8) (hr : r &&& 0x7e = 0) (hs : s ≤ 1) :
+    let b := r ||| (s <<< 1)
+    b &&& 0x7c = 0 ∧ b &&& 0x81 = r ∧ (b >>> 1) &&& 1 = s := by
+  dsimp
+  bv_decide
+
 theorem encode (q : J) (hx : q.x < p) :
     packSEC (#[2+(q.y%2).toUInt8] ++ be 66 q.x) = Packed.pack q :=
   packSEC_eq q hx
