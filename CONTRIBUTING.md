@@ -45,7 +45,9 @@ from 32 through 64, the test compares derived keys, chain codes, signatures,
 adaptor completion and extraction. Both implementations accept the same
 valid batches and reject a modified message. One signer in each language
 then exchanges fresh MuSig2 commitments and shares. Both combiners must
-agree on the full signature. Never send real secrets to this harness.
+agree on the full signature. The peer also compares 528 parser inputs as
+packed points, private keys and scalar responses. Never send real secrets
+to this harness.
 
 When changing profiles, update the pin, transcript, proofs and fixtures
 together. Document the incompatibility and retain rejection tests. Never

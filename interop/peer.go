@@ -43,7 +43,34 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		compare(id[0])
+		if id[0] == 255 {
+			parseCandidate()
+		} else {
+			compare(id[0])
+		}
+	}
+}
+
+// Interpret the same bytes as a point, a private key and a response.
+// All-zero R is a valid finite point under the packed profile.
+func parseCandidate() {
+	data := read(66)
+	point, pointErr := p521.ParsePacked(data)
+	_, keyErr := p521.ParsePrivateKey(data)
+	_, sigErr := schnorr.ParseSignature(append(make([]byte, 66), data...))
+	var flags byte
+	if pointErr == nil {
+		flags |= 1
+	}
+	if keyErr == nil {
+		flags |= 2
+	}
+	if sigErr == nil {
+		flags |= 4
+	}
+	send([]byte{flags})
+	if pointErr == nil {
+		send(point.SerializePacked())
 	}
 }
 

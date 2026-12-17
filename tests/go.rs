@@ -1,7 +1,8 @@
 //! Differential tests with a live Go cosigner. Only synthetic inputs
 //! cross the pipe. See scripts/check-go.sh for the exact reference pin.
 use p521_bitcoin::{
-    adaptor::AdaptorSecret,
+    PublicKey, SigningKey,
+    adaptor::{AdaptorSecret, PreSignature},
     batch::{self, Item},
     hd::{Extended, HARDENED},
     musig2::{Reservation, Roster},
@@ -36,6 +37,7 @@ fn differential() {
     for id in 0..=32 {
         compare(id, &mut send, &mut recv);
     }
+    compare_parsers(&mut send, &mut recv);
     drop(send);
     assert!(peer.wait().unwrap().success());
 }
@@ -126,4 +128,46 @@ fn compare(id: u8, send: &mut impl Write, recv: &mut impl Read) {
     send.write_all(&shares[0]).unwrap();
     let combined = roster.combine(&digest, &pairs, &shares).unwrap();
     assert_eq!(combined, read(recv));
+}
+
+// Sweep all first bytes, small X coordinates and the Lean boundaries.
+// Zero, in particular, has different validity rules in all three roles.
+fn compare_parsers(send: &mut impl Write, recv: &mut impl Read) {
+    let headers = (0..=255).map(|b| {
+        let mut x = [0; 66];
+        x[0] = b;
+        x
+    });
+    let small = (0..=255).map(scalar);
+    let boundaries = include_str!("vectors/wire.txt").lines().map(|line| {
+        hex::decode(line.split_whitespace().next().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap()
+    });
+    let mut prime = [255; 66];
+    prime[0] = 1;
+    for bytes in headers.chain(small).chain(boundaries).chain([prime]) {
+        send.write_all(&[255]).unwrap();
+        send.write_all(&bytes).unwrap();
+        let [flags] = read(recv);
+        let point = PublicKey::from_bytes(&bytes);
+        let mut sig = [0; 132];
+        sig[66..].copy_from_slice(&bytes);
+        assert_eq!(point.is_ok(), flags & 1 != 0, "point {bytes:?}");
+        assert_eq!(
+            SigningKey::from_bytes(&bytes).is_ok(),
+            flags & 2 != 0,
+            "key {bytes:?}"
+        );
+        assert_eq!(
+            PreSignature::from_bytes(&sig).is_ok(),
+            flags & 4 != 0,
+            "response {bytes:?}"
+        );
+        if let Ok(point) = point {
+            assert_eq!(point.to_bytes(), bytes);
+            assert_eq!(point.to_bytes(), read(recv));
+        }
+    }
 }
