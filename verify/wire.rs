@@ -26,3 +26,41 @@ fn sec_packed_roundtrip() {
         assert_eq!(wire::compressed(&packed), Some(input));
     }
 }
+
+#[kani::proof]
+fn header_acceptance_and_roundtrip() {
+    let bytes: [u8; 16] = kani::any();
+    let public: bool = kani::any();
+    let origin = wire::Origin::decode(&bytes, public);
+    let valid = bytes[..6] == [80, 53, 50, 49, 4, 1]
+        && bytes[6] == if public { 1 } else { 0 }
+        && (bytes[7] != 0 || bytes[8..] == [0; 8]);
+    assert_eq!(origin.is_some(), valid);
+    if let Some(origin) = origin {
+        assert_eq!(origin.encode(public), bytes);
+        assert!(wire::Origin::decode(&bytes, !public).is_none());
+    }
+}
+
+#[kani::proof]
+fn depth_never_wraps() {
+    let depth: u8 = kani::any();
+    let origin = wire::Origin {
+        depth,
+        ..Default::default()
+    };
+    let index: u32 = kani::any();
+    let parent: [u8; 4] = kani::any();
+    let public: bool = kani::any();
+    let next = origin.next(parent, index);
+    assert_eq!(next.is_none(), depth == 255);
+    if let Some(node) = next {
+        assert_eq!(node.depth, depth + 1);
+        assert_eq!(node.index, index);
+        assert_eq!(node.parent, parent);
+        assert_eq!(
+            wire::Origin::decode(&node.encode(public), public),
+            Some(node)
+        );
+    }
+}

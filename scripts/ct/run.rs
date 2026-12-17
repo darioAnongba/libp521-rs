@@ -1,7 +1,7 @@
 use p521_bitcoin::{
     SigningKey,
     adaptor::AdaptorSecret,
-    hd::{Extended, HARDENED},
+    hd::{Extended, HARDENED, Node},
     musig2::{Reservation, Roster},
 };
 
@@ -38,6 +38,14 @@ fn main() {
         let completed = pre.adapt(pk, &msg, point, &t).unwrap();
         let _ = pre.extract(pk, &msg, point, &completed).unwrap();
 
+        let node = Node::master(&private([byte; 32]))
+            .unwrap()
+            .child(HARDENED)
+            .unwrap();
+        let _ = Node::from_private(&node.to_private())
+            .unwrap()
+            .child(0)
+            .unwrap();
         let master = Extended::master(&private([byte; 64])).unwrap();
         let hard = master.child(HARDENED + 7).unwrap();
         let child = hard.child(42).unwrap();

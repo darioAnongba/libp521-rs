@@ -1,0 +1,70 @@
+use p521_bitcoin::{
+    Error,
+    hd::{HARDENED, Node, identifier},
+};
+
+fn expected(tag: &str) -> Vec<u8> {
+    let (_, value) = include_str!("vectors/hd.txt")
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|v| v.0 == tag)
+        .unwrap();
+    hex::decode(value).unwrap()
+}
+
+#[test]
+fn checked_envelopes() {
+    let root = Node::master(&std::array::from_fn::<_, 64, _>(|n| n as u8)).unwrap();
+    let hard = root.child(HARDENED + 7).unwrap();
+    let normal = hard.child(42).unwrap();
+    for (tag, node) in [("master", &root), ("hardened", &hard), ("normal", &normal)] {
+        let private = node.to_private();
+        let public = node.neuter().to_public();
+        assert_eq!(
+            expected(&format!("hd/{tag}.id")),
+            identifier(node.extended().key.public_key())
+        );
+        assert_eq!(expected(&format!("hd/{tag}.private")), *private);
+        assert_eq!(expected(&format!("hd/{tag}.public")), public);
+        assert_eq!(
+            Node::from_private(&private).unwrap().neuter().to_public(),
+            public
+        );
+        assert_eq!(Node::from_public(&public).unwrap().to_public(), public);
+        assert!(matches!(Node::from_public(&private), Err(Error::Envelope)));
+        assert!(matches!(Node::from_private(&public), Err(Error::Envelope)));
+    }
+    let watch = Node::from_public(&hard.neuter().to_public()).unwrap();
+    assert_eq!(watch.index(), HARDENED + 7);
+    assert_eq!(watch.depth(), 1);
+    assert_eq!(
+        watch.child(42).unwrap().to_public(),
+        normal.neuter().to_public()
+    );
+    assert!(matches!(watch.child(HARDENED), Err(Error::Hardened)));
+}
+
+#[test]
+fn reject_bad_metadata_and_overflow() {
+    let root = Node::master(&[42; 32]).unwrap();
+    let mut public = root.neuter().to_public();
+    for i in (0..7).chain(8..16) {
+        let mut bad = public;
+        bad[i] ^= 1;
+        assert!(matches!(Node::from_public(&bad), Err(Error::Envelope)));
+    }
+    public[7] = 255;
+    let last = Node::from_public(&public).unwrap();
+    assert_eq!(last.parent_fingerprint(), [0; 4]);
+    assert!(matches!(last.child(0), Err(Error::Depth)));
+    public[80] |= 2;
+    assert!(matches!(Node::from_public(&public), Err(Error::Point)));
+    let mut secret = root.to_private();
+    secret[7] = 255;
+    assert!(matches!(
+        Node::from_private(&secret).unwrap().child(0),
+        Err(Error::Depth)
+    ));
+    secret[80..].fill(0);
+    assert!(matches!(Node::from_private(&secret), Err(Error::Scalar)));
+}

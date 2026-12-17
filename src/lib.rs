@@ -31,6 +31,10 @@ pub enum Error {
     Point,
     /// Invalid seed length.
     Seed,
+    /// Wrong envelope magic, profile, key kind or root metadata.
+    Envelope,
+    /// A child at depth 256 cannot be encoded.
+    Depth,
     /// Hardened derivation requires a private key.
     Hardened,
     /// Inconsistent participants, nonces or shares.
