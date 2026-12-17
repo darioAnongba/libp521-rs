@@ -18,7 +18,8 @@ lean -DwarningAsError=true lean/Invariants.lean
 cargo bench --locked --bench protocols
 ```
 
-For benchmark comparisons record CPU, compiler, build flags and draft.
+Run `scripts/compare.py /path/to/libp521` with Python 3 to reproduce the
+[benchmark comparison](BENCHMARKS.md). Record CPU, compiler, build flags and draft.
 Signing includes self-verification. The two-party benchmark includes
 randomness and both signers, with roster construction outside the timer.
 
