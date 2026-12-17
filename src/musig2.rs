@@ -1,4 +1,4 @@
-//! Ordered, untweaked MuSig2 with a known message. Authenticate the
+//! Ordered MuSig2 with a known message. Authenticate the
 //! entire roster and check the aggregate key before starting a session.
 use super::{
     Error, Point, PublicKey, Result, Scalar, SigningKey, challenge, checked,
@@ -11,6 +11,7 @@ pub struct Roster {
     members: Vec<(PublicKey, Scalar)>,
     list: [u8; 64],
     key: PublicKey,
+    tweak: Scalar,
 }
 
 /// One signing attempt. Neither cloneable nor serializable.
@@ -57,8 +58,21 @@ impl Roster {
             members,
             list,
             key: PublicKey::finite(sum)?,
+            tweak: Scalar::ZERO,
         })
     }
+
+    /// Append canonical additive tweaks in order. Even an intermediate
+    /// infinity is invalid. Authenticate the resulting key before signing.
+    pub fn with_tweaks(mut self, tweaks: &[[u8; 66]]) -> Result<Self> {
+        for bytes in tweaks {
+            let t = scalar(bytes)?;
+            self.key = PublicKey::finite(self.key.point() + Point::GENERATOR * t)?;
+            self.tweak += t;
+        }
+        Ok(self)
+    }
+
     /// Verification key for the final signature.
     pub fn public_key(&self) -> PublicKey {
         self.key
@@ -129,7 +143,8 @@ impl Roster {
             round.verify(self, i, s)?;
             sum += s;
         }
-        checked(self.key, msg, round.r, sum)
+        // Individual shares cover the original roster. Correct the sum once.
+        checked(self.key, msg, round.r, sum + round.e * self.tweak)
     }
 }
 
@@ -237,4 +252,14 @@ fn bound_session_vector() {
         actual.push_str(&format!("{name} {}\n", hex::encode(data)));
     }
     assert_eq!(actual, include_str!("../tests/vectors/session.txt"));
+}
+
+#[test]
+fn reject_intermediate_infinity() {
+    let keys =
+        [3, 5].map(|n| PublicKey::finite(Point::GENERATOR * Scalar::from(n as u64)).unwrap());
+    let roster = Roster::new(&keys).unwrap();
+    let offset = -(roster.members[0].1 * Scalar::from(3u64) + Scalar::from(5u64));
+    let tweaks = [offset.to_bytes().into(), Scalar::ONE.to_bytes().into()];
+    assert!(matches!(roster.with_tweaks(&tweaks), Err(Error::Point)));
 }

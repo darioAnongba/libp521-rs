@@ -115,3 +115,32 @@ fn normal_derivation_commutes_at_boundaries() {
         assert_eq!(child.chain, watch.chain);
     }
 }
+
+#[test]
+fn ordered_tweaks() {
+    let keys = [key(3), key(5)];
+    let pubs = keys.each_ref().map(SigningKey::public_key);
+    let plain = Roster::new(&pubs).unwrap();
+    let create = || Roster::new(&pubs).unwrap();
+    assert!(matches!(
+        create().with_tweaks(&[[255; 66]]),
+        Err(Error::Scalar)
+    ));
+    let [a, b, total] = [7, 11, 18].map(|n| *key(n).to_bytes());
+    let roster = create()
+        .with_tweaks(&[[0; 66], a])
+        .unwrap()
+        .with_tweaks(&[b])
+        .unwrap();
+    assert_eq!(
+        roster.public_key(),
+        create().with_tweaks(&[total]).unwrap().public_key()
+    );
+    let msg = [2; 32];
+    let sessions = keys.each_ref().map(|k| roster.start(k, msg).unwrap());
+    let pairs = sessions.each_ref().map(|s| s.public_nonce());
+    let shares = sessions.map(|s| s.sign(&pairs).unwrap());
+    let sig = roster.combine(&msg, &pairs, &shares).unwrap();
+    assert!(plain.public_key().verify(&msg, &sig).is_err());
+    assert!(plain.combine(&msg, &pairs, &shares).is_err());
+}

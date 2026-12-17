@@ -62,3 +62,26 @@ theorem combine {S P : Type} [Add S] [Add P] [Zero S] [Zero P]
     rw [add, valid row (by simp), ih (fun r h => valid r (by simp [h]))]
 
 end Packed521
+
+namespace Packed521
+
+-- Every successful with_tweaks step preserves the accumulated public key.
+-- The check for an intermediate identity precedes the next iteration.
+theorem tweak_step {S P : Type} [Add S] [Add P]
+    (base : S → P) (add : ∀ a b, base (a + b) = base a + base b)
+    (assoc : ∀ a b c : P, a + b + c = a + (b + c))
+    (q₀ q : P) (t delta : S) (h : q = q₀ + base t) :
+    q + base delta = q₀ + base (t + delta) := by
+  rw [h, assoc, add]
+
+-- Combine only after verifying every share under the final challenge.
+theorem tweak_correction {S P : Type} [Add S] [Add P] [Mul S] [SMul S P]
+    (base : S → P) (add : ∀ a b, base (a + b) = base a + base b)
+    (mul : ∀ e t, base (e * t) = e • base t)
+    (distrib : ∀ (e : S) (p q : P), e • (p + q) = e • p + e • q)
+    (assoc : ∀ a b c : P, a + b + c = a + (b + c))
+    (r q₀ : P) (z e t : S) (h : base z = r + e • q₀) :
+    base (z + e*t) = r + e • (q₀ + base t) := by
+  rw [add, mul, h, assoc, distrib]
+
+end Packed521
