@@ -144,3 +144,27 @@ fn ordered_tweaks() {
     assert!(plain.public_key().verify(&msg, &sig).is_err());
     assert!(plain.combine(&msg, &pairs, &shares).is_err());
 }
+
+#[test]
+fn mix_early_preprocessed_and_bound_nonces() {
+    use p521_bitcoin::musig2::Reservation;
+
+    let [a, b, c] = [key(3), key(5), key(7)];
+    let early = Reservation::new(&a).unwrap();
+    let first = early.public_nonce();
+    let roster = Roster::new(&[a.public_key(), b.public_key(), c.public_key()]).unwrap();
+    assert!(Reservation::new(&key(11)).unwrap().claim(&roster).is_err());
+    let pending = roster.preprocess(&b).unwrap();
+    let second = pending.public_nonce();
+    let msg = [42; 32];
+    let bound = roster.start(&c, msg).unwrap();
+    let pairs = [first, second, bound.public_nonce()];
+    let shares = [
+        early.claim(&roster).unwrap().bind(msg),
+        pending.bind(msg),
+        bound,
+    ]
+    .map(|session| session.sign(&pairs).unwrap());
+    assert!(roster.combine(&[0; 32], &pairs, &shares).is_err());
+    roster.combine(&msg, &pairs, &shares).unwrap();
+}

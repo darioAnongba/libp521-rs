@@ -46,11 +46,13 @@ Run `cargo test --locked --release` with stable Rust. See
 
 ## Scope and evidence
 
-MuSig2 currently requires an authenticated ordered roster and a known
-32-byte message. Each session draws fresh OS randomness and consumes its
-nonce pair even when signing fails. Shares and final signatures are checked
-before release. Tweaks, preprocessing, batch verification, adaptor signatures
-and extended-key envelopes remain open.
+MuSig2 supports ordered additive tweaks and three nonce modes. Start with
+`Roster::start` for a known 32-byte message, `Roster::preprocess` for a known
+roster or `Reservation::new` before the roster is available. Each draws fresh
+OS randomness. Claiming and signing consume their inputs even on failure.
+Check the roster, tweaks, aggregate key and message before signing.
+
+Batch verification, adaptor signatures and extended-key envelopes remain open.
 
 [Lean invariants](lean/Invariants.lean) cover the scalar split, packed header
 and algebraic equations under explicit group assumptions. The

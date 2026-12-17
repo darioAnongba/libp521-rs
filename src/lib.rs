@@ -1,6 +1,6 @@
 //! Experimental libp521/v4 wallet primitives for synthetic keys only.
 //! Use [hd::Extended] to derive keys, [SigningKey] for Schnorr and
-//! [musig2::Roster] for message-bound, ordered MuSig2 sessions.
+//! [musig2::Roster] for ordered MuSig2 sessions.
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

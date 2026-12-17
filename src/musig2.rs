@@ -1,5 +1,8 @@
-//! Ordered MuSig2 with a known message. Authenticate the
-//! entire roster and check the aggregate key before starting a session.
+//! Ordered MuSig2 with single-use nonces. Prefer [Roster::start] when
+//! the message is known. Use [Roster::preprocess] before the message
+//! or [Reservation::new] before the roster. Authenticate the roster,
+//! aggregate key and message before signing. Never fork or snapshot a
+//! live reservation or session.
 use super::{
     Error, Point, PublicKey, Result, Scalar, SigningKey, challenge, checked,
     transcript::{draw, expand, scalar},
@@ -14,14 +17,94 @@ pub struct Roster {
     tweak: Scalar,
 }
 
-/// One signing attempt. Neither cloneable nor serializable.
-pub struct Session<'a> {
-    roster: &'a Roster,
+/// Two fresh nonces bound to a signer before the roster is known.
+/// Dropping the handle abandons both nonces.
+///
+/// ```compile_fail,E0382
+/// use p521_bitcoin::musig2::{Reservation, Roster};
+/// fn reuse(pair: Reservation<'_>, roster: &Roster) {
+///     let _ = pair.claim(roster);
+///     let _ = pair.claim(roster);
+/// }
+/// ```
+pub struct Reservation<'a> {
     signer: &'a SigningKey,
-    index: usize,
-    msg: [u8; 32],
     secret: Zeroizing<[Scalar; 2]>,
     public: [u8; 132],
+}
+
+/// Roster is fixed. Bind the message once before signing.
+pub struct Pending<'a> {
+    roster: &'a Roster,
+    index: usize,
+    pair: Reservation<'a>,
+}
+
+/// One message-bound signing attempt. Neither cloneable nor serializable.
+pub struct Session<'a> {
+    pending: Pending<'a>,
+    msg: [u8; 32],
+}
+
+fn entropy() -> Result<Zeroizing<[u8; 32]>> {
+    let mut fresh = Zeroizing::new([0; 32]);
+    getrandom::fill(&mut *fresh).map_err(|_| Error::Random)?;
+    Ok(fresh)
+}
+
+impl<'a> Reservation<'a> {
+    /// Draw fresh OS randomness for a single early reservation.
+    pub fn new(signer: &'a SigningKey) -> Result<Self> {
+        Self::early(signer, &*entropy()?)
+    }
+
+    fn early(signer: &'a SigningKey, fresh: &[u8; 32]) -> Result<Self> {
+        Self::derive(
+            signer,
+            ["musig/early/nonce1", "musig/early/nonce2"],
+            &[fresh, &*signer.to_bytes(), &signer.public_key().to_bytes()],
+        )
+    }
+
+    fn derive(signer: &'a SigningKey, tags: [&str; 2], parts: &[&[u8]]) -> Result<Self> {
+        let secret = Zeroizing::new(tags.map(|tag| draw(tag, parts)));
+        let mut public = [0; 132];
+        for (chunk, k) in public.as_chunks_mut::<66>().0.iter_mut().zip(secret.iter()) {
+            chunk.copy_from_slice(&PublicKey::finite(Point::GENERATOR * *k)?.to_bytes());
+        }
+        Ok(Self {
+            signer,
+            secret,
+            public,
+        })
+    }
+
+    /// The public pair may be shared before the roster is available.
+    pub fn public_nonce(&self) -> [u8; 132] {
+        self.public
+    }
+
+    /// Consume the reservation even if the signer is absent from the roster.
+    pub fn claim(self, roster: &'a Roster) -> Result<Pending<'a>> {
+        let index = roster.index(self.signer.public_key())?;
+        Ok(Pending {
+            roster,
+            index,
+            pair: self,
+        })
+    }
+}
+
+impl<'a> Pending<'a> {
+    /// Send this pair to peers before the message is available.
+    pub fn public_nonce(&self) -> [u8; 132] {
+        self.pair.public_nonce()
+    }
+
+    /// Fix the message without recomputing the announced pair.
+    pub fn bind(self, msg: [u8; 32]) -> Session<'a> {
+        Session { pending: self, msg }
+    }
 }
 
 impl Roster {
@@ -81,48 +164,48 @@ impl Roster {
     /// Generate fresh nonces with OS randomness. Never restore a live
     /// session from a snapshot or duplicate it across a process fork.
     pub fn start<'a>(&'a self, signer: &'a SigningKey, msg: [u8; 32]) -> Result<Session<'a>> {
-        let mut fresh = Zeroizing::new([0; 32]);
-        getrandom::fill(&mut *fresh).map_err(|_| Error::Random)?;
-        self.start_with(signer, msg, &fresh)
+        Ok(self.prepare(signer, Some(&msg), &*entropy()?)?.bind(msg))
     }
 
-    fn start_with<'a>(
+    /// Reserve fresh nonces for this roster before the message is known.
+    pub fn preprocess<'a>(&'a self, signer: &'a SigningKey) -> Result<Pending<'a>> {
+        self.prepare(signer, None, &*entropy()?)
+    }
+
+    fn index(&self, key: PublicKey) -> Result<usize> {
+        self.members
+            .iter()
+            .position(|m| m.0 == key)
+            .ok_or(Error::Session)
+    }
+
+    fn prepare<'a>(
         &'a self,
         signer: &'a SigningKey,
-        msg: [u8; 32],
+        msg: Option<&[u8; 32]>,
         fresh: &[u8; 32],
-    ) -> Result<Session<'a>> {
+    ) -> Result<Pending<'a>> {
         let p = signer.public_key();
-        let index = self
-            .members
-            .iter()
-            .position(|m| m.0 == p)
-            .ok_or(Error::Session)?;
-        let nonce = |tag| {
-            draw(
-                tag,
-                &[
-                    fresh,
-                    &*signer.to_bytes(),
-                    &p.to_bytes(),
-                    &self.list,
-                    &self.key.to_bytes(),
-                    &msg,
-                ],
-            )
+        let index = self.index(p)?;
+        let secret = signer.to_bytes();
+        let pk = p.to_bytes();
+        let q = self.key.to_bytes();
+        let pair = match msg {
+            Some(m) => Reservation::derive(
+                signer,
+                ["musig/nonce1", "musig/nonce2"],
+                &[fresh, &*secret, &pk, &self.list, &q, m],
+            )?,
+            None => Reservation::derive(
+                signer,
+                ["musig/pre/nonce1", "musig/pre/nonce2"],
+                &[fresh, &*secret, &pk, &self.list, &q],
+            )?,
         };
-        let secret = Zeroizing::new([nonce("musig/nonce1"), nonce("musig/nonce2")]);
-        let mut public = [0; 132];
-        for (chunk, k) in public.as_chunks_mut::<66>().0.iter_mut().zip(secret.iter()) {
-            chunk.copy_from_slice(&PublicKey::finite(Point::GENERATOR * *k)?.to_bytes());
-        }
-        Ok(Session {
+        Ok(Pending {
             roster: self,
-            signer,
             index,
-            msg,
-            secret,
-            public,
+            pair,
         })
     }
 
@@ -201,25 +284,50 @@ impl Round {
 impl Session<'_> {
     /// Send this nonce pair to the other signers.
     pub fn public_nonce(&self) -> [u8; 132] {
-        self.public
+        self.pending.public_nonce()
     }
+
     /// Supply all nonce pairs in roster order, including our own.
     /// Consumes the session even on failure.
+    ///
+    /// ```compile_fail,E0382
+    /// use p521_bitcoin::musig2::Session;
+    /// fn reuse(s: Session<'_>) {
+    ///     let _ = s.sign(&[]);
+    ///     let _ = s.sign(&[]);
+    /// }
+    /// ```
     pub fn sign(self, pairs: &[[u8; 132]]) -> Result<[u8; 66]> {
-        if pairs.get(self.index) != Some(&self.public) {
+        let Pending {
+            roster,
+            index,
+            pair,
+        } = self.pending;
+        if pairs.get(index) != Some(&pair.public) {
             return Err(Error::Session);
         }
-        let round = Round::new(self.roster, &self.msg, pairs)?;
-        let s = self.secret[0]
-            + round.b * self.secret[1]
-            + round.e * self.roster.members[self.index].1 * self.signer.secret();
-        round.verify(self.roster, self.index, s)?;
+        let round = Round::new(roster, &self.msg, pairs)?;
+        let s = pair.secret[0]
+            + round.b * pair.secret[1]
+            + round.e * roster.members[index].1 * pair.signer.secret();
+        round.verify(roster, index, s)?;
         Ok(s.to_bytes().into())
     }
 }
 
 #[test]
-fn bound_session_vector() {
+fn session_vectors() {
+    for (first, expected) in [
+        (8, include_str!("../tests/vectors/session.txt")),
+        (10, include_str!("../tests/vectors/preprocess.txt")),
+        (12, include_str!("../tests/vectors/tweaked.txt")),
+    ] {
+        check_session(first, expected);
+    }
+}
+
+#[cfg(test)]
+fn check_session(first: u8, expected: &str) {
     let number = |n| {
         let mut b = [0; 32];
         b[31] = n;
@@ -231,11 +339,22 @@ fn bound_session_vector() {
         SigningKey::from_bytes(&b).unwrap()
     });
     let roster = Roster::new(&keys.each_ref().map(SigningKey::public_key)).unwrap();
+    let roster = if first == 12 {
+        roster
+            .with_tweaks(&[7, 11].map(|n| Scalar::from(n as u64).to_bytes().into()))
+            .unwrap()
+    } else {
+        roster
+    };
     let msg = number(1);
     let sessions = [0, 1].map(|i| {
-        roster
-            .start_with(&keys[i], msg, &number(8 + i as u8))
-            .unwrap()
+        let seed = number(first + i as u8);
+        let pending = match (first, i) {
+            (12, 0) => Reservation::early(&keys[i], &seed).unwrap().claim(&roster),
+            (10, _) => roster.prepare(&keys[i], None, &seed),
+            _ => roster.prepare(&keys[i], Some(&msg), &seed),
+        };
+        pending.unwrap().bind(msg)
     });
     let pairs = sessions.each_ref().map(Session::public_nonce);
     let shares = sessions.map(|s| s.sign(&pairs).unwrap());
@@ -251,7 +370,7 @@ fn bound_session_vector() {
     ] {
         actual.push_str(&format!("{name} {}\n", hex::encode(data)));
     }
-    assert_eq!(actual, include_str!("../tests/vectors/session.txt"));
+    assert_eq!(actual, expected);
 }
 
 #[test]

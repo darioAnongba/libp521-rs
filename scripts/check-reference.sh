@@ -14,10 +14,11 @@ for module in Field Shake Spec Packed; do
     lean --root="$ref/lean" -o "$tmp/$module.olean" "$ref/lean/$module.lean"
 done
 lean --run "$ref/lean/PackedVectors.lean" > "$tmp/shake256"
-lean --run "$ref/lean/PackedVectors.lean" session > "$tmp/session"
-for name in shake256 session; do
+cmp "$tmp/shake256" "$ref/testdata/packed66/shake256.txt"
+for name in session preprocess tweaked; do
+    lean --run "$ref/lean/PackedVectors.lean" "$name" > "$tmp/$name"
+    cmp "$tmp/$name" "tests/vectors/$name.txt"
     cmp "$tmp/$name" "$ref/testdata/packed66/$name.txt"
 done
 # The remaining shake256 rows use a short message outside the Go session API.
 head -n 6 "$tmp/shake256" | diff -u tests/vectors/shake256.txt -
-cmp "$tmp/session" tests/vectors/session.txt
