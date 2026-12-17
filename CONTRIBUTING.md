@@ -15,6 +15,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --release
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 lean -DwarningAsError=true lean/Invariants.lean
+lean -DwarningAsError=true lean/Generator.lean
 cargo bench --locked --bench protocols
 ```
 
@@ -33,12 +34,14 @@ scripts/check-reference.sh /path/to/libp521
 scripts/check-go.sh /path/to/libp521
 ```
 
-The reference script compiles the upstream Lean oracle in a temporary directory.
-It checks the full outputs against upstream `testdata/packed66` and
+The reference script compiles both upstream Lean oracles and the local
+proofs in a temporary directory. It checks both sets of full outputs against
+upstream `testdata/packed66` and
 compares our fixtures without rewriting them. We use the first six rows
 of `shake256.txt` and every row of `session.txt`, `preprocess.txt` and
 `tweaked.txt` for MuSig2. The complete `adaptor.txt` covers both commitment
-parities, verified completion and extraction.
+parities, verified completion and extraction. `hd.txt` covers the binary
+envelope, identifiers and fingerprints.
 
 The Go script requires Go 1.24 or later. It runs upstream tests and builds
 a temporary peer for the opt-in `tests/go.rs` suite. For each seed length
@@ -46,12 +49,31 @@ from 32 through 64, the test compares derived keys, chain codes, signatures,
 adaptor completion and extraction. Both implementations accept the same
 valid batches and reject a modified message. One signer in each language
 then exchanges fresh MuSig2 commitments and shares. Both combiners must
-agree on the full signature. The peer also compares 528 parser inputs as
-packed points, private keys and scalar responses. Never send real secrets
-to this harness.
+agree on the full signature with both given and sorted roster orders.
+The peer also compares 528 parser inputs as packed points, private keys
+and scalar responses, plus compressed SEC1 for accepted points. The suite
+checks separation from all three earlier profiles. Never send real
+secrets to this harness.
 
 When changing profiles, update the pin, transcript, proofs and fixtures
 together. Document the incompatibility and retain rejection tests. Never
 fall back to another profile after verification fails.
+
+## Rust proofs and secret-flow checks
+
+On Linux, install Valgrind with its headers and a C compiler. Use rustup
+for Kani's toolchain. Run these from the root of this checkout.
+
+```sh
+rustfmt --edition=2024 --check scripts/ct/*.rs verify/wire.rs
+scripts/check-ct.sh
+cargo install --locked --version 0.68.0 kani-verifier
+cargo kani setup
+scripts/check-wire.sh
+```
+
+Keep both negative controls active and keep declassification limited to
+the outputs described in [SECURITY.md](SECURITY.md). Update the [proof
+map](lean/README.md) when changing a modeled operation.
 
 Contributions are licensed under the [MIT license](LICENSE).

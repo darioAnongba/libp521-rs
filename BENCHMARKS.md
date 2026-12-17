@@ -8,19 +8,43 @@ time for that workload.
 
 | Operation | Rust µs | Go µs | Rust / Go |
 | --- | ---: | ---: | ---: |
-| adaptor/pre-sign | 939.13 | 847.50 | 1.11× |
-| batch/verify-8 | 811.13 | 3672.33 | 0.22× |
-| hd/hardened-private | 1.04 | 0.66 | 1.59× |
-| hd/normal-private | 235.26 | 113.52 | 2.07× |
-| musig2/two-party-round | 5620.67 | 7466.52 | 0.75× |
-| schnorr/sign+self-verify | 921.95 | 800.88 | 1.15× |
-| schnorr/verify | 451.96 | 593.59 | 0.76× |
+| adaptor/pre-sign | 431.93 | 829.91 | 0.52× |
+| batch/verify-8 | 813.17 | 3570.54 | 0.23× |
+| hd/hardened-private | 0.97 | 0.62 | 1.56× |
+| hd/normal-private | 71.97 | 112.21 | 0.64× |
+| musig2/two-party-round | 3066.93 | 7180.59 | 0.43× |
+| schnorr/sign+self-verify | 440.03 | 792.64 | 0.56× |
+| schnorr/verify | 297.75 | 586.62 | 0.51× |
 
 The largest difference here was the eight-signature batch. The Rust API
 uses RustCrypto's variable-time multiscalar multiplication, and the Go API
 parses signatures into objects before calling the batch verifier. This
 measures the complete calls shown below. It does not isolate the cost of
 any one curve operation or predict performance on other hosts.
+
+## Effect of the Rust changes
+
+The same harness on the same machine compared the hardened baseline
+[`cf0fbfd`](https://github.com/darioAnongba/libp521-rs/commit/cf0fbfd)
+with [`26ddc4a`](https://github.com/darioAnongba/libp521-rs/commit/26ddc4a).
+The second build enables RustCrypto's precomputed generator table,
+shares doublings during MuSig2 share verification and skips multiplication
+by the known unit weight. Both builds verify signatures before release.
+
+| Operation | Before µs | After µs | Elapsed time saved |
+| --- | ---: | ---: | ---: |
+| adaptor/pre-sign | 974.08 | 431.93 | 55.7% |
+| batch/verify-8 | 837.23 | 813.17 | 2.9% |
+| hd/hardened-private | 0.97 | 0.97 | 0.0% |
+| hd/normal-private | 241.65 | 71.97 | 70.2% |
+| musig2/two-party-round | 5853.10 | 3066.93 | 47.6% |
+| schnorr/sign+self-verify | 971.27 | 440.03 | 54.7% |
+| schnorr/verify | 470.30 | 297.75 | 36.7% |
+
+The generator table trades memory and one-time initialization for faster
+repeated calls. These are warm measurements. They exclude startup latency.
+The public batch and hardened derivation paths use neither of the new
+multiplication strategies. Treat their small differences as noise.
 
 ## Workloads
 

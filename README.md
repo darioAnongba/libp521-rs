@@ -15,11 +15,12 @@ same byte vectors as the Go and Lean implementations.
 
 | Protocol | Rust API | Reference check |
 | --- | --- | --- |
+| Keys | `SigningKey::generate`, `PublicKey::from_bytes`, `from_compressed` | Packed and compressed SEC1 round trips, malformed headers and scalar bounds |
 | Schnorr | `SigningKey::sign`, `PublicKey::verify` | Odd-Y key and exact 132-byte signature |
 | Batch verification | `batch::verify` | Mixed Schnorr and MuSig2 signatures, malformed inputs and invalid weights |
 | Adaptor signatures | `SigningKey::pre_sign`, `PreSignature::adapt`, `extract` | Both commitment parities, completed signature and recovered secret |
-| HD derivation | `Extended::master`, `child`, `neuter` | Private keys and chain codes along `m/7'/42`, public child at 42 |
-| MuSig2 | `Roster::new`, `start`, `Session::sign`, `combine` | Aggregate key, both nonce pairs, both shares and final signature |
+| HD derivation | `Extended::master`, `child`, `neuter`, `Node` | Keys and chain codes along `m/7'/42`, watch-only derivation and provisional binary envelopes |
+| MuSig2 | `Roster::new`, `sorted`, `start`, `Session::sign`, `verify_share`, `combine` | Ordered and sorted rosters, both nonce pairs, both shares and final signature |
 
 The [Delving Bitcoin proposal](https://delvingbitcoin.org/t/3723) adapts
 BIP 340, BIP 32 and BIP 327. This crate pins **libp521/v4** at
@@ -56,20 +57,29 @@ MuSig2 supports ordered additive tweaks and three nonce modes. Start with
 `Roster::start` for a known 32-byte message, `Roster::preprocess` for a known
 roster or `Reservation::new` before the roster is available. Each draws fresh
 OS randomness. Claiming and signing consume their inputs even on failure.
-Check the roster, tweaks, aggregate key and message before signing.
+Check the roster, tweaks, aggregate key and message before signing. Send
+nonce pairs and shares in the order returned by `Roster::signing_keys`.
 
 Use `batch::verify` only on public inputs. Multi-signature batches use fresh
 random weights and probabilistic verification. Adaptor completion reveals
-the dedicated adaptor secret to anyone holding both signatures. Extended-key
-envelopes remain outside the API.
+the dedicated adaptor secret to anyone holding both signatures. Use
+`hd::Node` for the provisional 146-byte private or public envelope. It has
+no checksum, network identifier or authentication.
+
+Draft 4 signatures are always 132 bytes. The optional
+[`CompactSignature`](src/compact.rs) transport is a local experiment.
+Only use it by explicit agreement and restore the original bytes before
+verification. See the [compatibility review](REVIEW.md) for the design
+choices discussed on Delving Bitcoin.
 
 ## Reproduce the checks
 
 - [Rust and Go](tests/go.rs) derive the same keys and signatures in 33 cases,
   then cosign over a local pipe with independent OS randomness.
-- [Lean](lean/README.md) connects the byte model to the pinned specification
-  and checks algebraic equations under explicit assumptions. The proofs
-  cover selected models. Rust correctness and timing safety remain open.
+- [Lean](lean/README.md) checks selected protocol and arithmetic models.
+  [Kani](verify/wire.rs) checks the Rust byte conversions directly.
+- [Secret-flow checks](SECURITY.md#secret-dependent-control-flow) exercise
+  an instrumented release build on Linux. Timing safety remains open.
 - [Benchmarks](BENCHMARKS.md) compare seven wallet operations on the same host.
 
 See [the setup instructions](CONTRIBUTING.md) for the pinned Go checkout,

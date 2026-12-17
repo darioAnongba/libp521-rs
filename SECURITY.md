@@ -13,7 +13,11 @@ reproducer. Keep private keys and real wallet data out of reports.
 - Use batch verification only for public inputs. It uses variable-time
   arithmetic and can accept an invalid batch with small probability.
 - Protect extended public keys. Together with a normal child secret they
-  allow recovery of the parent secret.
+  allow recovery of the parent secret. Private envelopes contain plaintext
+  key material. Check the expected parent key independently of the four-byte
+  fingerprint. Hardened derivation always requires a private key.
+- Keep key type, hybridization and profile negotiation outside the packed
+  key. Never auto-detect a profile or fall back to the compact transport.
 - Selected buffers use zeroization. Copies, compiler temporaries, timing
   behavior and fault resistance have not been audited.
 
@@ -25,9 +29,13 @@ multiscalar multiplication. Treat message lengths, derivation indices,
 roster membership and order, public keys and commitments as public.
 Secret parsing combines range and nonzero checks before its validity exit.
 Zero nonces, infinity and failed self-checks are observable errors.
+Fixed-base multiplication uses RustCrypto's precomputed generator tables.
+The table scan selects entries conditionally. Its [Lean model](lean/Generator.lean)
+assumes constant-time selection and correct table initialization.
 
 Run `scripts/check-ct.sh` on Linux with Valgrind, its headers and a C compiler.
-The test-only driver first requires Memcheck to catch an intentional branch.
+The test-only driver first requires Memcheck to catch both an intentional
+secret-dependent branch and a secret-indexed memory read.
 It marks synthetic secret key bytes, seeds, auxiliary data, adaptor secrets
 and fresh nonce entropy undefined, and exercises optimized signing, HD,
 adaptor and MuSig2 code. The instrumented build marks normalized public keys,
