@@ -147,6 +147,19 @@ impl Roster {
         })
     }
 
+    /// Aggregate in lexicographic packed-byte order. Nonces and shares
+    /// must follow the resulting order returned by [Self::signing_keys].
+    pub fn sorted(keys: &[PublicKey]) -> Result<Self> {
+        let mut ordered = keys.to_vec();
+        ordered.sort_by_cached_key(|key| key.to_bytes());
+        Self::new(&ordered)
+    }
+
+    /// Individual signing keys in protocol order, unaffected by tweaks.
+    pub fn signing_keys(&self) -> impl ExactSizeIterator<Item = PublicKey> + '_ {
+        self.members.iter().map(|m| m.0)
+    }
+
     /// Append canonical additive tweaks in order. Even an intermediate
     /// infinity is invalid. Authenticate the resulting key before signing.
     pub fn with_tweaks(mut self, tweaks: &[[u8; 66]]) -> Result<Self> {
@@ -209,6 +222,21 @@ impl Roster {
             index,
             pair,
         })
+    }
+
+    /// Verify one share against the complete nonce list, using its
+    /// zero-based roster index. Combination always rechecks all shares.
+    pub fn verify_share(
+        &self,
+        msg: &[u8; 32],
+        pairs: &[[u8; 132]],
+        index: usize,
+        share: &[u8; 66],
+    ) -> Result<()> {
+        if index >= self.members.len() {
+            return Err(Error::Session);
+        }
+        Round::new(self, msg, pairs)?.verify(self, index, scalar(share)?)
     }
 
     /// Check every share in roster order and verify the resulting signature.

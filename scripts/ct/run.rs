@@ -18,6 +18,7 @@ fn main() {
         return;
     }
 
+    let _ = SigningKey::generate().unwrap();
     for bad in [[0; 66], [255; 66]] {
         assert!(SigningKey::from_bytes(&private(bad)).is_err());
     }

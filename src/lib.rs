@@ -10,6 +10,7 @@ pub mod batch;
 pub mod hd;
 pub mod musig2;
 mod transcript;
+mod wire;
 
 use p521::{
     NonZeroScalar, ProjectivePoint as Point, Scalar,
@@ -69,17 +70,26 @@ pub struct PublicKey(p521::PublicKey);
 impl PublicKey {
     /// Decode a packed point. All-zero bytes encode a finite point.
     pub fn from_bytes(bytes: &[u8; 66]) -> Result<Self> {
-        if bytes[0] & 0x7e != 0 {
+        let sec = wire::compressed(bytes).ok_or(Error::Point)?;
+        Self::from_compressed(&sec)
+    }
+
+    /// Parse a 67-byte compressed SEC1 point. Never infer the wallet profile.
+    pub fn from_compressed(sec: &[u8; 67]) -> Result<Self> {
+        let packed = wire::packed(sec).ok_or(Error::Point)?;
+        let point = Self(p521::PublicKey::from_sec1_bytes(sec).map_err(|_| Error::Point)?);
+        // Fail closed if decompression ever disagrees with canonical Y.
+        if point.to_bytes() != packed {
             return Err(Error::Point);
         }
-        let mut sec = [0; 67];
-        sec[0] = 2 | (bytes[0] >> 7);
-        sec[1..].copy_from_slice(bytes);
-        sec[1] &= 1;
-        p521::PublicKey::from_sec1_bytes(&sec)
-            .map(Self)
-            .map_err(|_| Error::Point)
+        Ok(point)
     }
+
+    /// Serialize in compressed SEC1 format for APIs outside draft 4 transcripts.
+    pub fn to_compressed(self) -> [u8; 67] {
+        wire::compressed(&self.to_bytes()).expect("canonical packed point")
+    }
+
     /// Encode parity from the canonical, uncompressed Y coordinate.
     pub fn to_bytes(self) -> [u8; 66] {
         let sec = self.0.to_sec1_point(false);
@@ -138,6 +148,17 @@ fn checked(key: PublicKey, msg: &[u8], r: PublicKey, s: Scalar) -> Result<[u8; 1
 /// A nonzero secret scalar. Never log its exported bytes.
 pub struct SigningKey(Zeroizing<NonZeroScalar>);
 impl SigningKey {
+    /// Draw one private scalar from OS randomness. An invalid draw fails
+    /// instead of looping on a potentially broken source.
+    pub fn generate() -> Result<Self> {
+        let mut bytes = Zeroizing::new([0u8; 66]);
+        getrandom::fill(&mut *bytes).map_err(|_| Error::Random)?;
+        #[cfg(p521_ct)]
+        ct_probe::secret(&mut *bytes);
+        bytes[0] &= 1;
+        Self::from_bytes(&bytes)
+    }
+
     /// Parse a canonical big-endian scalar.
     pub fn from_bytes(bytes: &[u8; 66]) -> Result<Self> {
         Self::checked_scalar(NonZeroScalar::from_repr((*bytes).into()))

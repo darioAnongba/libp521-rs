@@ -228,3 +228,67 @@ fn private_import_strict_at_scalar_boundaries() {
         }
     }
 }
+
+#[test]
+fn sec1_is_explicit_and_parity_bound() {
+    for pk in [
+        PublicKey::from_bytes(&[0; 66]).unwrap(),
+        key(3).public_key(),
+        SigningKey::generate().unwrap().public_key(),
+    ] {
+        let mut sec = pk.to_compressed();
+        assert_eq!(PublicKey::from_compressed(&sec).unwrap(), pk);
+        sec[0] ^= 1;
+        let flipped = PublicKey::from_compressed(&sec).unwrap();
+        let mut packed = pk.to_bytes();
+        packed[0] ^= 128;
+        assert_eq!(flipped.to_bytes(), packed);
+        sec[0] = 4;
+        assert_eq!(PublicKey::from_compressed(&sec), Err(Error::Point));
+        sec[0] = 2;
+        sec[1] = 128;
+        assert_eq!(PublicKey::from_compressed(&sec), Err(Error::Point));
+    }
+}
+
+#[test]
+fn packed_sort_and_individual_share_checks() {
+    let mut keys = [key(3), key(1), key(5)];
+    let pubs = keys.each_ref().map(SigningKey::public_key);
+    let roster = Roster::sorted(&pubs).unwrap();
+    keys.sort_by_key(|key| key.public_key().to_bytes());
+    let ordered = keys.each_ref().map(SigningKey::public_key);
+    assert_eq!(
+        ordered.as_slice(),
+        roster.signing_keys().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        roster.public_key(),
+        Roster::new(&ordered).unwrap().public_key()
+    );
+    let msg = [31; 32];
+    let sessions = keys.each_ref().map(|k| roster.start(k, msg).unwrap());
+    let pairs = sessions.each_ref().map(|s| s.public_nonce());
+    let shares = sessions.map(|s| s.sign(&pairs).unwrap());
+    for (i, s) in shares.iter().enumerate() {
+        roster.verify_share(&msg, &pairs, i, s).unwrap();
+        assert!(roster.verify_share(&msg, &pairs, (i + 1) % 3, s).is_err());
+    }
+    assert!(
+        roster
+            .verify_share(&msg, &pairs, usize::MAX, &shares[0])
+            .is_err()
+    );
+    assert!(roster.verify_share(&msg, &pairs, 0, &[255; 66]).is_err());
+}
+
+#[test]
+fn all_zero_peer_pair_is_finite() {
+    let a = key(3);
+    let r = Roster::new(&[a.public_key(), key(5).public_key()]).unwrap();
+    let msg = [8; 32];
+    let session = r.start(&a, msg).unwrap();
+    let pairs = [session.public_nonce(), [0; 132]];
+    let s = session.sign(&pairs).unwrap();
+    r.verify_share(&msg, &pairs, 0, &s).unwrap();
+}
