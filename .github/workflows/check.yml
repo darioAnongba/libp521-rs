@@ -33,3 +33,23 @@ jobs:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y elan
       - run: scripts/check-reference.sh reference
+
+  interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Roasbeef/libp521
+          ref: 848ce8e45789d1e3e310203b5d0944752354abce
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - run: test -z "$(gofmt -l interop)"
+      - run: scripts/check-go.sh reference
