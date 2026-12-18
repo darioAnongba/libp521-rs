@@ -64,6 +64,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: rustfmt --edition=2024 --check scripts/ct/*.rs
       - run: scripts/check-ct.sh
+      - name: Check secret flow with ThinLTO
+        run: scripts/check-ct.sh
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
 
   wire-proofs:
     runs-on: ubuntu-latest

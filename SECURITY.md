@@ -42,6 +42,20 @@ adaptor and MuSig2 code. The instrumented build marks normalized public keys,
 public commitments and final predicate bits defined. It keeps responses
 marked through self-verification. No suppressions are installed.
 
+The driver inspects Memcheck's shadow bits to confirm that private scalar
+payloads, chain codes, partial responses and final responses still carry
+marks. It also checks that public keys and commitments are defined. It
+exercises auxiliary randomness, adaptor secrets and MuSig2 entropy with
+unmarked signing keys so a marked key cannot mask a missing annotation.
+These checks measure whether the test tracks the inputs. They do not
+establish how much entropy an output contains.
+
+The [scalar proofs](lean/README.md#rust-implementation-checks) use portable
+conditional moves for some checks. The native driver exercises equality
+and conditional selection with both predicate outcomes marked, revealing
+only the final synthetic predicate for comparison. CI runs the driver with
+the default release settings and with ThinLTO.
+
 This tests data-dependent branches and addresses in executed paths for one
 compiler and target. It cannot certify constant-time behavior, rule out
 operand-dependent instruction latency, model all microarchitectural effects

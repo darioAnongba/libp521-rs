@@ -67,6 +67,7 @@ for Kani's toolchain. Run these from the root of this checkout.
 ```sh
 rustfmt --edition=2024 --check scripts/ct/*.rs verify/*.rs
 scripts/check-ct.sh
+CARGO_PROFILE_RELEASE_LTO=thin scripts/check-ct.sh
 cargo install --locked --version 0.68.0 kani-verifier
 cargo kani setup
 scripts/check-wire.sh
