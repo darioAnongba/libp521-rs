@@ -15,6 +15,7 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Wire](Wire.lean) | Checked Schnorr bytes, private child paths and batch coefficient acceptance agree with the fallible specification | Includes zero nonce, verification, index and scalar rejection. Uses upstream group and verification definitions |
 | [Nonces](Nonces.lean) | Early, preprocessed and message-bound MuSig2 nonce derivation and adaptor nonce inputs agree with the pinned model. Substitution or omission of the signer's pair rejects and consumes an attempt | Does not model process rollback, signer authentication or freshness of entropy |
 | [Generator](Generator.lean) | Signed radix-16 digit bounds, carry recombination for every byte list, magnitude selection and the same modeled address sequence for all digits | Assumes correct table construction, group operations and constant-time conditional selection |
+| [Scalar](Scalar.lean) | The nine-word Montgomery representation is reversible modulo the draft order. The integer sum check implies modular addition and subtraction after decoding | Models the harness's comparison and carry logic. Assumes the Rust word representation corresponds to the model |
 | [Invariants](Invariants.lean) | Normal child, signing, partial response and summing checked shares | Assumes the stated group action laws |
 | [Invariants](Invariants.lean) | Tweak accumulation and one response correction | Assumes finite intermediate points and the verified sum equation |
 | [Invariants](Invariants.lean) | Valid rows satisfy the weighted batch equation | Completeness for arbitrary weights. No soundness bound |
@@ -27,6 +28,27 @@ directly. They check both directions of packed and compressed SEC1 header
 conversion, typed envelope header acceptance and depth overflow, and both
 directions of compact signature packing over symbolic fixed-size arrays.
 These checks stop before curve membership and scalar arithmetic.
+
+[Eight scalar harnesses](../verify/scalar.rs) run separately with
+`scripts/check-scalars.sh`. They use the locked `p521` and `primefield` crates.
+
+| Kani pass | Symbolic inputs | What is checked |
+| --- | --- | --- |
+| Default 64-bit backend | All pairs of canonical Montgomery residues | Addition and subtraction return the unique canonical result. Doubling and negation satisfy the same sum relation. Coverage checks reach both zero inputs and modular wraparound. |
+| Portable conditional moves | All 66-byte inputs | The response parser accepts exactly integers below the group order, including zero. This assertion concerns acceptance only. |
+| Portable conditional moves | Canonical Montgomery residues and either selection bit | Scalar equality and conditional selection agree with word comparison and selection. `SigningKey::from_scalar` rejects zero and preserves every accepted residue. |
+
+For addition, the independent integer check requires a canonical result
+`c` and either `a + b = c` or `a + b = c + n`. For subtraction it checks
+`b + c` against `a` with the same rule. [Boundary tests](../tests/scalar.rs)
+compare the actual order and representative limbs to Lean-generated
+examples and exercise wraparound through the native build.
+
+Kani cannot interpret the inline assembly in `cmov` on x86-64 and AArch64.
+The second pass uses `cfg(miri)` to select its portable implementation.
+These are functional checks. They leave native conditional moves, timing,
+the general conversion to and from Montgomery form, multiplication,
+inversion and curve operations outside the proof.
 
 The Lean boundary generator supplies concrete cases for the Rust reducer,
 strict parser and batch sampler. Both upstream generators reproduce the

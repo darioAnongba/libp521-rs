@@ -77,7 +77,8 @@ choices discussed on Delving Bitcoin.
 - [Rust and Go](tests/go.rs) derive the same keys and signatures in 33 cases,
   then cosign over a local pipe with independent OS randomness.
 - [Lean](lean/README.md) checks selected protocol and arithmetic models.
-  [Kani](verify/wire.rs) checks the Rust byte conversions directly.
+  Kani checks [wire conversions](verify/wire.rs) and [scalar operations](verify/scalar.rs)
+  in Rust, including the locked RustCrypto backend on 64-bit targets.
 - [Secret-flow checks](SECURITY.md#secret-dependent-control-flow) exercise
   an instrumented release build on Linux. Timing safety remains open.
 - [Benchmarks](BENCHMARKS.md) compare seven wallet operations on the same host.

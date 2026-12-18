@@ -65,15 +65,23 @@ On Linux, install Valgrind with its headers and a C compiler. Use rustup
 for Kani's toolchain. Run these from the root of this checkout.
 
 ```sh
-rustfmt --edition=2024 --check scripts/ct/*.rs verify/wire.rs
+rustfmt --edition=2024 --check scripts/ct/*.rs verify/*.rs
 scripts/check-ct.sh
 cargo install --locked --version 0.68.0 kani-verifier
 cargo kani setup
 scripts/check-wire.sh
+scripts/check-scalars.sh
 ```
 
+The scalar checks require a 64-bit machine. The script first checks the
+default arithmetic backend, then uses `cfg(miri)` to select portable Rust
+for operations that would otherwise reach inline assembly. Kani runs both
+passes. The second pass is a functional check of that configuration.
+The [proof map](lean/README.md) describes the assumptions and the separate
+checks on native implementations.
+
 Keep both negative controls active and keep declassification limited to
-the outputs described in [SECURITY.md](SECURITY.md). Update the [proof
-map](lean/README.md) when changing a modeled operation.
+the outputs described in [SECURITY.md](SECURITY.md). Update the proof map
+when changing a modeled operation.
 
 Contributions are licensed under the [MIT license](LICENSE).

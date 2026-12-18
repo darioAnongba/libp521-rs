@@ -511,6 +511,7 @@ dependencies = [
  "getrandom",
  "hex",
  "p521",
+ "primefield",
  "sha3",
  "zeroize",
 ]

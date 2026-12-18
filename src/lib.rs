@@ -242,3 +242,7 @@ fn generator_table_matches_variable_base() {
         p = p.double();
     }
 }
+
+#[cfg(all(kani, test))]
+#[path = "../verify/scalar.rs"]
+mod scalar_proofs;
