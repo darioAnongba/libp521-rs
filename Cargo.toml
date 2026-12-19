@@ -17,6 +17,7 @@ getrandom = "0.4"
 primefield = { version = "0.14", default-features = false }
 criterion = "0.8"
 hex = "0.4"
+serde_json = "1"
 
 [[bench]]
 name = "protocols"
