@@ -3,39 +3,47 @@
 [![Checks](https://github.com/darioAnongba/libp521-rs/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/darioAnongba/libp521-rs/actions/workflows/check.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
-The `p521-bitcoin` Rust crate implements the [packed P-521 wallet draft](https://github.com/Roasbeef/libp521/blob/848ce8e45789d1e3e310203b5d0944752354abce/docs/wiki/specs/packed.md).
+The `p521-bitcoin` Rust crate implements the [packed P-521 wallet drafts](https://github.com/Roasbeef/libp521/blob/a19d6d29309f57b46885c9ead8d6605faef9c403/docs/wiki/specs/packed.md).
 Derive keys, sign messages and run a two-round MuSig2 session against the
 same byte vectors as the Go and Lean implementations.
 
 > [!WARNING]
-> **Research only.** Use synthetic keys. This unaudited draft can change
-> incompatibly. Never use it to secure funds. P-521 is a classical curve.
+> **Research only.** Use synthetic keys. These unaudited drafts can change
+> incompatibly. Never use them to secure funds. P-521 is a classical curve.
 
 ## What works
 
 | Protocol | Rust API | Reference check |
 | --- | --- | --- |
 | Keys | `SigningKey::generate`, `PublicKey::from_bytes`, `from_compressed` | Packed and compressed SEC1 round trips, malformed headers and scalar bounds |
-| Schnorr | `SigningKey::sign`, `PublicKey::verify` | Odd-Y key and exact 132-byte signature |
+| Schnorr | `SigningKey::sign`, `PublicKey::verify` | Odd-Y key and exact 132- or 131-byte signature |
 | Batch verification | `batch::verify` | Mixed Schnorr and MuSig2 signatures, malformed inputs and invalid weights |
 | Adaptor signatures | `SigningKey::pre_sign`, `PreSignature::adapt`, `extract` | Both commitment parities, completed signature and recovered secret |
-| HD derivation | `Extended::master`, `child`, `neuter`, `Node` | Keys and chain codes along `m/7'/42`, watch-only derivation and provisional binary envelopes |
+| HD derivation | `Extended::master`, `child`, `neuter`, `Node` | Keys and chain codes along `m/7'/42/17`, watch-only derivation and provisional binary envelopes |
 | MuSig2 | `Roster::new`, `sorted`, `start`, `Session::sign`, `verify_share`, `combine` | Ordered and sorted rosters, both nonce pairs, both shares and final signature |
 
-The [Delving Bitcoin proposal](https://delvingbitcoin.org/t/3723) adapts
-BIP 340, BIP 32 and BIP 327. This crate pins **libp521/v4** at
-[`848ce8e`](https://github.com/Roasbeef/libp521/tree/848ce8e45789d1e3e310203b5d0944752354abce).
-A 66-byte point keeps Y parity in its top bit. SHAKE256 draws use all
-528 bits before reduction. An HD expansion also supplies a 64-byte chain code.
+## Choose a draft
 
-The [BDK prototype](https://github.com/shrincsnet/bdk-dev/blob/feat/p2mr/crates/p521/src/lib.rs)
-uses x-only keys and different hashes. Equal byte lengths do not imply
-compatibility. This crate has no consensus, script or wallet integration.
+The [Delving Bitcoin proposal](https://delvingbitcoin.org/t/3723) adapts
+BIP 340, BIP 32 and BIP 327. Select the draft **before deriving a key**.
+The crate root keeps the draft 4 API. All three modules can coexist in
+one process and use distinct key, roster and session types.
+
+| Rust module | Go and Lean pin | Scalar draws | Challenge | Final signature |
+| --- | --- | --- | --- | --- |
+| `v4` (default) | [`e364d0e`](https://github.com/Roasbeef/libp521/tree/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14) | All 528 bits | Full scalar | 132 bytes |
+| `v5` | [`53f9847`](https://github.com/Roasbeef/libp521/tree/53f98476a83cc1d8c08920dbde0baa3b359eefb0) | All 528 bits | 256 bits | 131 bytes |
+| `v6` | [`a19d6d2`](https://github.com/Roasbeef/libp521/tree/a19d6d29309f57b46885c9ead8d6605faef9c403) | Low 521 bits | 256 bits | 131 bytes |
+
+Each draft binds its domain to every SHAKE256 request. Back up the draft
+alongside the seed. The same seed yields three different wallets. A packed
+point preserves Y parity in 66 bytes and carries no draft identifier.
+Never retry verification under a different draft.
 
 ## Try it
 
 ```rust
-use p521_bitcoin::hd::{Extended, HARDENED};
+use p521_bitcoin::v5::hd::{Extended, HARDENED};
 
 fn main() -> Result<(), p521_bitcoin::Error> {
     let master = Extended::master(&[42; 64])?;
@@ -44,6 +52,7 @@ fn main() -> Result<(), p521_bitcoin::Error> {
     let signer = account.child(42)?.key;
     let message = b"packed P-521";
     let signature = signer.sign(message, &[0; 32])?; // fixed test input
+    assert_eq!(signature.len(), 131);
     watch.key.verify(message, &signature)
 }
 ```
@@ -66,15 +75,25 @@ the dedicated adaptor secret to anyone holding both signatures. Use
 `hd::Node` for the provisional 146-byte private or public envelope. It has
 no checksum, network identifier or authentication.
 
-Draft 4 signatures are always 132 bytes. The optional
-[`CompactSignature`](src/compact.rs) transport is a local experiment.
-Only use it by explicit agreement and restore the original bytes before
-verification. See the [compatibility review](REVIEW.md) for the design
-choices discussed on Delving Bitcoin.
+Drafts 5 and 6 pack the response high bit into the commitment header.
+The challenge always uses the original 66-byte commitment. MuSig2 nonce
+pairs and adaptor pre-signatures remain 132 bytes. Draft 4 has an optional
+[`CompactSignature`](src/compact.rs) transport by explicit agreement.
+Repacking cannot convert signatures between drafts.
+
+## Bitcoin experiments
+
+[SHRINCSnet PR #120](https://github.com/shrincsnet/bitcoin-dev/pull/120)
+proposes a packed draft 4 verifier. The [Schnorr tests](tests/shrincsnet.rs)
+check its published positive and negative cases. The existing
+[BDK prototype](https://github.com/shrincsnet/bdk-dev/blob/feat/p2mr/crates/p521/src/lib.rs)
+uses a separate x-only scheme with tagged SHA-512. This standalone crate
+does not implement consensus validation, sighashes or wallet integration.
+See the [compatibility review](REVIEW.md) for scope and assumptions.
 
 ## Reproduce the checks
 
-- [Rust and Go](tests/go.rs) derive the same keys and signatures in 33 cases,
+- [Rust and Go](tests/go.rs) derive the same keys and signatures in 33 cases per draft,
   then cosign over a local pipe with independent OS randomness.
 - [Lean](lean/README.md) checks selected protocol and arithmetic models.
   Kani checks [wire conversions](verify/wire.rs) and [scalar operations](verify/scalar.rs)
@@ -83,7 +102,7 @@ choices discussed on Delving Bitcoin.
   an instrumented release build on Linux. Timing safety remains open.
 - [Benchmarks](BENCHMARKS.md) compare seven wallet operations on the same host.
 
-See [the setup instructions](CONTRIBUTING.md) for the pinned Go checkout,
+See [the setup instructions](CONTRIBUTING.md) for the pinned Go checkouts,
 Lean toolchain and local commands.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](./LICENSE)
