@@ -4,8 +4,8 @@ Use disposable test data only. [Report a suspected vulnerability privately](http
 through GitHub. Include the revision, affected invariant and a synthetic
 reproducer. Keep private keys and real wallet data out of reports.
 
-- Bind draft 4 out of band. Authenticate participants, roster order, message
-  and aggregate key before sharing nonces.
+- Bind the selected draft out of band. Authenticate participants, roster
+  order, message and aggregate key before sharing nonces.
 - Never fork, snapshot or restore a live signing session. Rust ownership
   prevents ordinary reuse within one process. It cannot prevent rollback.
 - Generate an independent adaptor secret. Publishing a completed signature
@@ -17,7 +17,9 @@ reproducer. Keep private keys and real wallet data out of reports.
   key material. Check the expected parent key independently of the four-byte
   fingerprint. Hardened derivation always requires a private key.
 - Keep key type, hybridization and profile negotiation outside the packed
-  key. Never auto-detect a profile or fall back to the compact transport.
+  key. Store the draft with a seed. Signatures in drafts 5 and 6 have equal
+  lengths and distinct domains. Signature arrays alone cannot enforce this.
+  Never auto-detect a profile or retry a different one on failure.
 - Selected buffers use zeroization. Copies, compiler temporaries, timing
   behavior and fault resistance have not been audited.
 
@@ -38,15 +40,16 @@ The test-only driver first requires Memcheck to catch both an intentional
 secret-dependent branch and a secret-indexed memory read.
 It marks synthetic secret key bytes, seeds, auxiliary data, adaptor secrets
 and fresh nonce entropy undefined, and exercises optimized signing, HD,
-adaptor and MuSig2 code. The instrumented build marks normalized public keys,
-public commitments and final predicate bits defined. It keeps responses
-marked through self-verification. No suppressions are installed.
+adaptor and MuSig2 code for all three drafts. The instrumented build
+marks normalized public keys, public commitments and final predicate
+bits defined. It keeps responses marked through self-verification. No suppressions are installed.
 
 The driver inspects Memcheck's shadow bits to confirm that private scalar
 payloads, chain codes, partial responses and final responses still carry
-marks. It also checks that public keys and commitments are defined. It
-exercises auxiliary randomness, adaptor secrets and MuSig2 entropy with
-unmarked signing keys so a marked key cannot mask a missing annotation.
+marks. In a compact header only bit 1 must stay marked through the
+self-check. Every other header bit and the public point must be defined.
+It exercises auxiliary randomness, adaptor secrets and MuSig2 entropy
+with unmarked signing keys so a marked key cannot mask a missing annotation.
 These checks measure whether the test tracks the inputs. They do not
 establish how much entropy an output contains.
 

@@ -10,7 +10,7 @@ rustc --edition=2024 --crate-name ct_probe --crate-type rlib -O scripts/ct/probe
 # and let Cargo locate dependencies even with a non-default build directory.
 cp Cargo.toml Cargo.lock README.md "$tmp/"
 cp -R src "$tmp/"
-cp scripts/ct/run.rs "$tmp/"
+cp scripts/ct/run.rs scripts/ct/exercise.rs "$tmp/"
 mkdir "$tmp/benches"
 cp benches/protocols.rs "$tmp/benches/"
 cat >> "$tmp/Cargo.toml" <<'EOF'
