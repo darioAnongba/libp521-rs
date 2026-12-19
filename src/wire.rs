@@ -39,9 +39,11 @@ impl Origin {
         })
     }
 
-    pub fn encode(self, public: bool) -> [u8; 16] {
+    pub fn encode(self, public: bool, version: u8) -> [u8; 16] {
         let mut out = [0; 16];
-        out[..6].copy_from_slice(b"P521\x04\x01");
+        out[..4].copy_from_slice(b"P521");
+        out[4] = version;
+        out[5] = 1;
         out[6] = u8::from(public);
         out[7] = self.depth;
         out[8..12].copy_from_slice(&self.parent);
@@ -49,8 +51,8 @@ impl Origin {
         out
     }
 
-    pub fn decode(raw: &[u8; 16], public: bool) -> Option<Self> {
-        if &raw[..6] != b"P521\x04\x01" || raw[6] != u8::from(public) {
+    pub fn decode(raw: &[u8; 16], public: bool, version: u8) -> Option<Self> {
+        if &raw[..4] != b"P521" || raw[4] != version || raw[5] != 1 || raw[6] != u8::from(public) {
             return None;
         }
         let depth = raw[7];
@@ -67,17 +69,14 @@ impl Origin {
     }
 }
 
-// Optional local transport, outside the libp521 transcript. Bit 1 of
-// the commitment header carries the single high bit of the response.
-pub(crate) fn squeeze(sig: &[u8; 132]) -> Option<[u8; 131]> {
-    if sig[0] & 0x7e != 0 || sig[66] > 1 {
-        return None;
-    }
+// Only for an already canonical point and scalar. The response high bit
+// can still be secret during self-verification. Never branch on it.
+pub(crate) fn pack(sig: &[u8; 132]) -> [u8; 131] {
     let mut raw = [0; 131];
     raw[..66].copy_from_slice(&sig[..66]);
-    raw[0] |= sig[66] << 1;
+    raw[0] |= (sig[66] & 1) << 1;
     raw[66..].copy_from_slice(&sig[67..]);
-    Some(raw)
+    raw
 }
 
 pub(crate) fn restore(raw: &[u8; 131]) -> Option<[u8; 132]> {

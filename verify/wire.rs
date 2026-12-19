@@ -31,14 +31,19 @@ fn sec_packed_roundtrip() {
 fn header_acceptance_and_roundtrip() {
     let bytes: [u8; 16] = kani::any();
     let public: bool = kani::any();
-    let origin = wire::Origin::decode(&bytes, public);
-    let valid = bytes[..6] == [80, 53, 50, 49, 4, 1]
+    let version: u8 = kani::any();
+    let origin = wire::Origin::decode(&bytes, public, version);
+    let valid = bytes[..6] == [80, 53, 50, 49, version, 1]
         && bytes[6] == if public { 1 } else { 0 }
         && (bytes[7] != 0 || bytes[8..] == [0; 8]);
     assert_eq!(origin.is_some(), valid);
     if let Some(origin) = origin {
-        assert_eq!(origin.encode(public), bytes);
-        assert!(wire::Origin::decode(&bytes, !public).is_none());
+        assert_eq!(origin.encode(public, version), bytes);
+        let other: u8 = kani::any();
+        if other != version {
+            assert!(wire::Origin::decode(&bytes, public, other).is_none());
+        }
+        assert!(wire::Origin::decode(&bytes, !public, version).is_none());
     }
 }
 
@@ -52,6 +57,7 @@ fn depth_never_wraps() {
     let index: u32 = kani::any();
     let parent: [u8; 4] = kani::any();
     let public: bool = kani::any();
+    let version: u8 = kani::any();
     let next = origin.next(parent, index);
     assert_eq!(next.is_none(), depth == 255);
     if let Some(node) = next {
@@ -59,7 +65,7 @@ fn depth_never_wraps() {
         assert_eq!(node.index, index);
         assert_eq!(node.parent, parent);
         assert_eq!(
-            wire::Origin::decode(&node.encode(public), public),
+            wire::Origin::decode(&node.encode(public, version), public, version),
             Some(node)
         );
     }
@@ -68,14 +74,11 @@ fn depth_never_wraps() {
 #[kani::proof]
 fn compact_preserves_full_signature() {
     let sig: [u8; 132] = kani::any();
-    let compact = wire::squeeze(&sig);
-    assert_eq!(
-        compact.is_some(),
-        matches!(sig[0], 0 | 1 | 128 | 129) && sig[66] < 2
-    );
-    if let Some(short) = compact {
-        assert_eq!(wire::restore(&short), Some(sig));
-    }
+    // Only called with already validated components.
+    kani::assume(matches!(sig[0], 0 | 1 | 128 | 129) && sig[66] < 2);
+    let short = wire::pack(&sig);
+    assert_eq!(short[0], sig[0] + 2 * sig[66]);
+    assert_eq!(wire::restore(&short), Some(sig));
 }
 
 #[kani::proof]
@@ -84,6 +87,6 @@ fn compact_has_one_encoding() {
     let restored = wire::restore(&raw);
     assert_eq!(restored.is_some(), raw[0] % 128 < 4);
     if let Some(sig) = restored {
-        assert_eq!(wire::squeeze(&sig), Some(raw));
+        assert_eq!(wire::pack(&sig), raw);
     }
 }

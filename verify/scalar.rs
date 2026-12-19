@@ -94,6 +94,28 @@ fn negation() {
     check_sum(a, c, [0; 9]);
 }
 
+// These check the exact input to Reduce. Wire.lean proves the integer
+// range needed by one subtraction, independently of Montgomery conversion.
+#[kani::proof]
+#[kani::unwind(68)]
+fn masked_draw() {
+    let bytes: [u8; 66] = kani::any();
+    let mut masked = bytes;
+    crate::v6::protocol::transcript::mask_draw(&mut masked);
+    assert_eq!(masked[0], bytes[0] % 2);
+    assert_eq!(masked[1..], bytes[1..]);
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn challenge_embedding() {
+    let bytes: [u8; 32] = kani::any();
+    let padded = crate::v5::protocol::transcript::pad_challenge(bytes);
+    for i in 0..66 {
+        assert_eq!(padded[i], if i < 34 { 0 } else { bytes[i - 34] });
+    }
+}
+
 // cmov uses native inline assembly on x86-64 and AArch64. These harnesses
 // run separately with the dependency's portable cfg(miri) implementation.
 // They check functional results only. No assembly or latency claim.
@@ -111,7 +133,7 @@ mod portable {
         for i in 0..66 {
             words[i / 8] |= u64::from(bytes[65 - i]) << (8 * (i % 8));
         }
-        let result = crate::transcript::scalar(&bytes);
+        let result = crate::v4::protocol::transcript::scalar(&bytes);
         assert!(result.is_ok() == canonical(&words));
     }
 

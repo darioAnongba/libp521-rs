@@ -1,7 +1,8 @@
-use p521_bitcoin::{
-    Error, SigningKey,
+use super::draft::{
+    SigningKey,
     adaptor::{AdaptorSecret, PreSignature},
 };
+use p521_bitcoin::Error;
 
 fn number<const N: usize>(n: u8) -> [u8; N] {
     let mut out = [0; N];
@@ -15,13 +16,14 @@ fn both_commitment_parities() {
     let pk = key.public_key();
     let msg = b"libp521";
     let mut rows = format!("public {}\n", hex::encode(pk.to_bytes()));
-    for (label, n) in [("even", 5), ("odd", 7)] {
+    for (label, n) in ["even", "odd"].into_iter().zip(super::SECRETS) {
         let secret = AdaptorSecret::from_bytes(&number(n)).unwrap();
         let t = secret.point();
         let bytes = key.pre_sign(msg, t, &number(4)).unwrap().to_bytes();
         let pre = PreSignature::from_bytes(&bytes).unwrap();
         pre.verify(pk, msg, t).unwrap();
-        assert!(pk.verify(msg, &bytes).is_err());
+        // The pre-signature is always expanded, including on compact drafts.
+        assert!(pk.verify(msg, &super::wire(&bytes)).is_err());
         let sig = pre.adapt(pk, msg, t, &secret).unwrap();
         pk.verify(msg, &sig).unwrap();
         let extracted = pre.extract(pk, msg, t, &sig).unwrap();
@@ -35,7 +37,7 @@ fn both_commitment_parities() {
             rows.push_str(&format!("{label}.{field} {}\n", hex::encode(data)));
         }
     }
-    assert_eq!(rows, include_str!("vectors/adaptor.txt"));
+    assert_eq!(rows, super::ADAPTOR);
 }
 
 #[test]
@@ -54,7 +56,7 @@ fn reject_substituted_inputs() {
     sig[0] ^= 128;
     assert!(pre.extract(pk, b"", t, &sig).is_err());
     sig[0] ^= 128;
-    sig[131] ^= 1;
+    *sig.last_mut().unwrap() ^= 1;
     assert!(pre.extract(pk, b"", t, &sig).is_err());
     let mut bytes = pre.to_bytes();
     bytes[131] ^= 1;

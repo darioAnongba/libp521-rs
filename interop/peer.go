@@ -43,7 +43,14 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		if id[0] == 255 {
+		if id[0] == 254 {
+			_, err := schnorr.ParseSignature(read(schnorr.SignatureSize))
+			if err == nil {
+				send([]byte{1})
+			} else {
+				send([]byte{0})
+			}
+		} else if id[0] == 255 {
 			parseCandidate()
 		} else {
 			compare(id[0])
@@ -57,7 +64,7 @@ func parseCandidate() {
 	data := read(66)
 	point, pointErr := p521.ParsePacked(data)
 	_, keyErr := p521.ParsePrivateKey(data)
-	_, sigErr := schnorr.ParseSignature(append(make([]byte, 66), data...))
+	_, sigErr := schnorr.ParsePreSignature(append(make([]byte, 66), data...))
 	var flags byte
 	if pointErr == nil {
 		flags |= 1

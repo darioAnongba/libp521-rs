@@ -19,29 +19,36 @@ lean -DwarningAsError=true lean/Generator.lean
 cargo bench --locked --bench protocols
 ```
 
-Run `scripts/compare.py /path/to/libp521` with Python 3 to reproduce the
+Run `scripts/compare.py /path/to/libp521` with Python 3 and the historical
+draft 4 benchmark checkout at `848ce8e` to reproduce the
 [benchmark comparison](BENCHMARKS.md). Record CPU, compiler, build flags and draft.
 Signing includes self-verification. The two-party benchmark includes
 randomness and both signers, with roster construction outside the timer.
 
 ## Reference vectors
 
-Use a clean checkout of [libp521](https://github.com/Roasbeef/libp521)
-at `848ce8e45789d1e3e310203b5d0944752354abce`. From this repository run
+Use a clean [libp521](https://github.com/Roasbeef/libp521) checkout for each draft.
+Both scripts select the draft from the exact commit and reject unknown
+revisions. With a local upstream clone, create detached worktrees once.
 
 ```sh
-scripts/check-reference.sh /path/to/libp521
-scripts/check-go.sh /path/to/libp521
+git -C /path/to/libp521 worktree add --detach ../libp521-v4 e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14
+git -C /path/to/libp521 worktree add --detach ../libp521-v5 53f98476a83cc1d8c08920dbde0baa3b359eefb0
+git -C /path/to/libp521 worktree add --detach ../libp521-v6 a19d6d29309f57b46885c9ead8d6605faef9c403
+for draft in v4 v5 v6; do
+    scripts/check-reference.sh "/path/to/libp521-$draft"
+    scripts/check-go.sh "/path/to/libp521-$draft"
+done
 ```
 
 The reference script compiles both upstream Lean oracles and the local
-proofs in a temporary directory. It checks both sets of full outputs against
-upstream `testdata/packed66` and
-compares our fixtures without rewriting them. We use the first six rows
-of `shake256.txt` and every row of `session.txt`, `preprocess.txt` and
-`tweaked.txt` for MuSig2. The complete `adaptor.txt` covers both commitment
-parities, verified completion and extraction. `hd.txt` covers the binary
-envelope, identifiers and fingerprints.
+proofs in a temporary directory. It compares the full expanded outputs
+with `packed66`, `short256` and `masked521` respectively. For drafts 5 and 6
+it also checks both compact generators. Rust fixtures use the first six
+rows of `shake256.txt` and all of `session.txt`, `preprocess.txt`,
+`tweaked.txt`, `adaptor.txt` and `hd.txt`. HD records repeat the normal
+label for two depths. Keep their order. Never regenerate expected bytes
+from the Rust implementation.
 
 The Go script requires Go 1.24 or later. It runs upstream tests and builds
 a temporary peer for the opt-in `tests/go.rs` suite. For each seed length
@@ -51,8 +58,10 @@ valid batches and reject a modified message. One signer in each language
 then exchanges fresh MuSig2 commitments and shares. Both combiners must
 agree on the full signature with both given and sorted roster orders.
 The peer also compares 528 parser inputs as packed points, private keys
-and scalar responses, plus compressed SEC1 for accepted points. The suite
-checks separation from all three earlier profiles. Never send real
+and scalar responses, plus compressed SEC1 for accepted points. It
+checks all 256 final signature headers against the Go parser. Draft 4 also checks separation from the first
+three historical profiles. The ordinary Rust suite checks separation
+among drafts 4, 5 and 6. Never send real
 secrets to this harness.
 
 When changing profiles, update the pin, transcript, proofs and fixtures
@@ -65,7 +74,7 @@ On Linux, install Valgrind with its headers and a C compiler. Use rustup
 for Kani's toolchain. Run these from the root of this checkout.
 
 ```sh
-rustfmt --edition=2024 --check scripts/ct/*.rs verify/*.rs
+rustfmt --edition=2024 --check scripts/ct/*.rs verify/*.rs tests/support/*.rs
 scripts/check-ct.sh
 CARGO_PROFILE_RELEASE_LTO=thin scripts/check-ct.sh
 cargo install --locked --version 0.68.0 kani-verifier

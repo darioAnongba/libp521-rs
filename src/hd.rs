@@ -1,6 +1,6 @@
-//! Draft 4 HD derivation. Indices are exact, including the hardened bit.
+//! HD derivation. Indices are exact, including the hardened bit.
 use super::{
-    Error, PublicKey, Result, Scalar, SigningKey,
+    Error, PublicKey, Result, Scalar, SigningKey, VERSION,
     transcript::{expand, reduce},
     wire::Origin,
 };
@@ -91,7 +91,7 @@ pub fn identifier(key: PublicKey) -> [u8; 32] {
     expand("hd/id", &[&key.to_bytes()])
 }
 
-/// A draft 4 extended key with serializable ancestry metadata.
+/// An extended key with serializable ancestry metadata.
 ///
 /// The provisional 146-byte envelope has no authentication, checksum or
 /// network field. Verify the expected full key through a trusted channel.
@@ -125,8 +125,8 @@ impl<K> Node<K> {
     }
 
     fn parse(bytes: &[u8; 146], public: bool, parse: fn(&[u8; 66]) -> Result<K>) -> Result<Self> {
-        let origin =
-            Origin::decode(bytes[..16].try_into().unwrap(), public).ok_or(Error::Envelope)?;
+        let origin = Origin::decode(bytes[..16].try_into().unwrap(), public, VERSION)
+            .ok_or(Error::Envelope)?;
         let chain = bytes[16..80].try_into().unwrap();
         let key = parse(bytes[80..].try_into().unwrap())?;
         Ok(Self {
@@ -136,7 +136,7 @@ impl<K> Node<K> {
     }
 
     fn write(&self, out: &mut [u8; 146], public: bool, key: &[u8; 66]) {
-        out[..16].copy_from_slice(&self.origin.encode(public));
+        out[..16].copy_from_slice(&self.origin.encode(public, VERSION));
         out[16..80].copy_from_slice(&self.inner.chain);
         out[80..].copy_from_slice(key);
     }

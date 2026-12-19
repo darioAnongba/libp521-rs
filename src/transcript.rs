@@ -1,4 +1,4 @@
-use super::{Error, Result};
+use super::{Error, Result, VERSION};
 use p521::{FieldBytes, Scalar, elliptic_curve::ops::Reduce};
 use sha3::{
     Shake256,
@@ -12,7 +12,13 @@ pub(super) fn expand<const N: usize>(tag: &str, parts: &[&[u8]]) -> [u8; N] {
         h.update(&(data.len() as u64).to_be_bytes());
         h.update(data);
     };
-    frame(&mut h, b"libp521/v4");
+    let domain = match VERSION {
+        4 => b"libp521/v4",
+        5 => b"libp521/v5",
+        6 => b"libp521/v6",
+        _ => unreachable!(),
+    };
+    frame(&mut h, domain);
     frame(&mut h, b"SHAKE256");
     frame(&mut h, tag.as_bytes());
     h.update(&(N as u64).to_be_bytes());
@@ -24,7 +30,7 @@ pub(super) fn expand<const N: usize>(tag: &str, parts: &[&[u8]]) -> [u8; N] {
     out
 }
 
-pub(super) fn scalar(bytes: &[u8; 66]) -> Result<Scalar> {
+pub(crate) fn scalar(bytes: &[u8; 66]) -> Result<Scalar> {
     let value = Scalar::from_bytes(&(*bytes).into());
     if !super::accepted(value.is_some()) {
         return Err(Error::Scalar);
@@ -34,13 +40,43 @@ pub(super) fn scalar(bytes: &[u8; 66]) -> Result<Scalar> {
 
 // RustCrypto's Reduce subtracts at most once. Split off the first
 // octet so both inputs are < n. Field multiplication handles the rest.
-pub(super) fn reduce(bytes: &[u8; 66]) -> Scalar {
+fn wide(bytes: &[u8; 66]) -> Scalar {
     let mut low = Zeroizing::new(*bytes);
     low[0] = 0;
     let mut radix = FieldBytes::default();
     radix[0] = 1;
     Scalar::from(u64::from(bytes[0])) * Scalar::reduce(&radix)
         + Scalar::reduce(&FieldBytes::from(*low))
+}
+
+pub(crate) fn mask_draw(bytes: &mut [u8; 66]) {
+    bytes[0] &= 1;
+}
+
+pub(crate) fn reduce(bytes: &[u8; 66]) -> Scalar {
+    if VERSION == 6 {
+        // Low 521 bits are below 2n. Exactly one subtraction suffices.
+        let mut masked = Zeroizing::new(*bytes);
+        mask_draw(&mut masked);
+        Scalar::reduce(&FieldBytes::from(*masked))
+    } else {
+        wide(bytes)
+    }
+}
+
+pub(super) fn challenge(parts: &[&[u8]]) -> Scalar {
+    const TAG: &str = "schnorr/challenge";
+    if VERSION == 4 {
+        return draw(TAG, parts);
+    }
+    // Output size is framed. Truncating a 66-byte request would change e.
+    Scalar::reduce(&pad_challenge(expand::<32>(TAG, parts)))
+}
+
+pub(crate) fn pad_challenge(bytes: [u8; 32]) -> FieldBytes {
+    let mut padded = FieldBytes::default();
+    padded[34..].copy_from_slice(&bytes);
+    padded
 }
 
 pub(super) fn draw(tag: &str, parts: &[&[u8]]) -> Scalar {
@@ -56,7 +92,7 @@ fn scalar_boundaries() {
     order[65] -= 1;
     assert_eq!(scalar(&order).unwrap(), -Scalar::ONE);
     assert_eq!(
-        hex::encode(reduce(&[0xff; 66]).to_bytes()),
+        hex::encode(wide(&[0xff; 66]).to_bytes()),
         "000000000000000000000000000000000000000000000000000000000000000002d73cbc3e206834ca4019ff5b847b2d17e2251b23bb31dc28a2482470b763cdfb7f"
     );
 }

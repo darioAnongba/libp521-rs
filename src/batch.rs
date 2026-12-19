@@ -1,6 +1,7 @@
 //! Randomized Schnorr batch verification for public inputs only.
-use crate::{
-    Error, Point, PublicKey, Result, Scalar, challenge, parse_signature, transcript::scalar,
+use super::{
+    Error, Point, PublicKey, Result, Scalar, Signature, challenge, parse_signature,
+    transcript::scalar,
 };
 use p521::elliptic_curve::ops::LinearCombination;
 
@@ -12,7 +13,7 @@ pub struct Item<'a> {
     /// Original message, possibly empty.
     pub message: &'a [u8],
     /// Untrusted packed commitment and response.
-    pub signature: &'a [u8; 132],
+    pub signature: &'a Signature,
 }
 
 /// Reject an empty batch and verify a singleton directly. Larger batches
@@ -71,20 +72,24 @@ fn coefficient(mut bytes: [u8; 66]) -> Result<Scalar> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{SigningKey, encode_expanded, pack, transcript};
     use super::*;
-    use crate::SigningKey;
 
     #[test]
     fn lean_wire_boundaries() {
         for row in include_str!("../tests/vectors/wire.txt").lines() {
             let fields: Vec<_> = row.split_whitespace().collect();
-            let [input, reduced, strict, weight] = fields[..] else {
+            let [input, wide, masked, strict, weight] = fields[..] else {
                 panic!("bad vector")
             };
             let bytes: [u8; 66] = hex::decode(input).unwrap().try_into().unwrap();
             assert_eq!(
-                hex::encode(crate::transcript::reduce(&bytes).to_bytes()),
-                reduced
+                hex::encode(transcript::reduce(&bytes).to_bytes()),
+                if super::super::VERSION == 6 {
+                    masked
+                } else {
+                    wide
+                }
             );
             assert_eq!(scalar(&bytes).is_ok(), strict == "yes");
             let actual = coefficient(bytes)
@@ -105,7 +110,7 @@ mod tests {
         };
         verify_with(&[item], |_| panic!()).unwrap();
         let bad = Item {
-            signature: &[255; 132],
+            signature: &[255; size_of::<Signature>()],
             ..item
         };
         assert!(verify_with(&[item, item, bad], |_| panic!()).is_err());
@@ -137,12 +142,8 @@ mod tests {
     fn unequal_weights_detect_opposite_response_errors() {
         let key = SigningKey::from_bytes(&[1; 66]).unwrap();
         let sig = key.sign(b"batch", &[1; 32]).unwrap();
-        let (_, s) = parse_signature(&sig).unwrap();
-        let signatures = [s + Scalar::ONE, s - Scalar::ONE].map(|z| {
-            let mut bad = sig;
-            bad[66..].copy_from_slice(&z.to_bytes());
-            bad
-        });
+        let (r, s) = parse_signature(&sig).unwrap();
+        let signatures = [s + Scalar::ONE, s - Scalar::ONE].map(|z| pack(&encode_expanded(r, z)));
         let items = signatures.each_ref().map(|signature| Item {
             key: key.public_key(),
             message: b"batch",

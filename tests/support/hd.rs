@@ -1,11 +1,14 @@
-use p521_bitcoin::{
-    Error,
-    hd::{HARDENED, Node, identifier},
+use super::{
+    HD,
+    draft::hd::{HARDENED, Node, identifier},
 };
+use p521_bitcoin::Error;
 
-fn expected(tag: &str) -> Vec<u8> {
-    let (_, value) = include_str!("vectors/hd.txt")
+fn expected(depth: usize, tag: &str) -> Vec<u8> {
+    let (_, value) = HD
         .lines()
+        .skip(6 * depth)
+        .take(6)
         .filter_map(|line| line.split_once(' '))
         .find(|v| v.0 == tag)
         .unwrap();
@@ -17,15 +20,26 @@ fn checked_envelopes() {
     let root = Node::master(&std::array::from_fn::<_, 64, _>(|n| n as u8)).unwrap();
     let hard = root.child(HARDENED + 7).unwrap();
     let normal = hard.child(42).unwrap();
-    for (tag, node) in [("master", &root), ("hardened", &hard), ("normal", &normal)] {
+    let second = normal.child(17).unwrap();
+    // The fixture repeats "hd/normal" for m/7'/42 and m/7'/42/17.
+    for (depth, (tag, node)) in [
+        ("master", &root),
+        ("hardened", &hard),
+        ("normal", &normal),
+        ("normal", &second),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(usize::from(node.depth()), depth);
         let private = node.to_private();
         let public = node.neuter().to_public();
         assert_eq!(
-            expected(&format!("hd/{tag}.id")),
+            expected(depth, &format!("hd/{tag}.id")),
             identifier(node.extended().key.public_key())
         );
-        assert_eq!(expected(&format!("hd/{tag}.private")), *private);
-        assert_eq!(expected(&format!("hd/{tag}.public")), public);
+        assert_eq!(expected(depth, &format!("hd/{tag}.private")), *private);
+        assert_eq!(expected(depth, &format!("hd/{tag}.public")), public);
         assert_eq!(
             Node::from_private(&private).unwrap().neuter().to_public(),
             public
@@ -40,6 +54,10 @@ fn checked_envelopes() {
     assert_eq!(
         watch.child(42).unwrap().to_public(),
         normal.neuter().to_public()
+    );
+    assert_eq!(
+        watch.child(42).unwrap().child(17).unwrap().to_public(),
+        second.neuter().to_public()
     );
     assert!(matches!(watch.child(HARDENED), Err(Error::Hardened)));
 }

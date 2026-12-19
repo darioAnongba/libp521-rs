@@ -2,6 +2,7 @@ import Packed
 import Drafts
 import PackedBytes
 import Invariants
+import Rules
 
 /- Bridge between a model of the Rust byte operations and the pinned libp521
    specification. The imported modules are built by check-reference.sh. -/
@@ -24,9 +25,9 @@ theorem reconstruct (b : UInt8) (valid : b &&& 0x7e = 0) :
   dsimp
   bv_decide
 
--- Local transport only. Restore the original header before hashing.
+-- Optional for draft 4, mandatory for drafts 5 and 6. Restore the original header before hashing.
 theorem compact_roundtrip (r s : UInt8) (hr : r &&& 0x7e = 0) (hs : s ≤ 1) :
-    let b := r ||| (s <<< 1)
+    let b := r ||| ((s &&& 1) <<< 1)
     b &&& 0x7c = 0 ∧ b &&& 0x81 = r ∧ (b >>> 1) &&& 1 = s := by
   dsimp
   bv_decide
@@ -63,22 +64,6 @@ theorem split_correct (bs : Bytes) (size : bs.size = 66) :
     simp only [num_cons,ht,radix,show (0:UInt8).toNat = 0 by rfl,Nat.zero_mul,Nat.zero_add,once,ite_eq_left below,
       ite_eq_left (Nat.lt_trans small below),Nat.mod_add_mod]
 
--- SHAKE is a parameter here. Only the exact output width is required.
-theorem draw (s : Profile) (tag : String) (parts : List Bytes)
-    (size : (Packed.derive s 66 tag parts).size = 66) :
-    splitReduce (Packed.derive s 66 tag parts) = Packed.hash s tag parts :=
-  split_correct _ size
-
-theorem hd (s : Profile) (tag : String) (parts : List Bytes)
-    (size : (Packed.derive s 130 tag parts).size = 130) :
-    let block := Packed.derive s 130 tag parts
-    (splitReduce (block.extract 0 66), block.extract 66 130) = Packed.split s tag parts ∧
-    (block.extract 66 130).size = 64 := by
-  intro block
-  have h : block.size = 130 := size
-  rw [split_correct _ (by simp [h])]
-  exact ⟨rfl, by simp [h]⟩
-
 def mask (bs : Bytes) : Nat :=
   match bs.toList with
   | [] => 0
@@ -102,6 +87,45 @@ theorem mask_correct (bs : Bytes) (size : bs.size = 66) :
     simp only [num_cons,ht,bit]
     omega
 
+-- The masked input is below 2n, even at 2^521 - 1. This is the
+-- precondition for the one-subtraction Reduce primitive used in v6.
+theorem masked_correct (bs : Bytes) (size : bs.size = 66) :
+    once (mask bs) = num bs % 2^521 % n := by
+  rw [mask_correct bs size]
+  have small := Nat.mod_lt (num bs) (by decide : 0 < 2^521)
+  have bound : 2^521 < 2*n := by decide
+  unfold once
+  split
+  · exact (Nat.mod_eq_of_lt (by assumption)).symm
+  · rw [Nat.mod_eq_sub_mod (by omega : n ≤ num bs % 2^521)]
+    exact (Nat.mod_eq_of_lt (by omega)).symm
+
+def convertDraw (bs : Bytes) :=
+  if masked then once (mask bs) else splitReduce bs
+
+theorem convert_correct (bs : Bytes) (size : bs.size = 66) :
+    convertDraw bs = (if masked then num bs % 2^521 else num bs) % n := by
+  unfold convertDraw
+  split
+  · exact masked_correct bs size
+  · exact split_correct bs size
+
+-- SHAKE is a parameter here. Only the exact output width is required.
+theorem draw (s : Profile) (tag : String) (parts : List Bytes)
+    (size : (Packed.derive s 66 tag parts).size = 66) :
+    convertDraw (Packed.derive s 66 tag parts) = Packed.hash s tag parts :=
+  convert_correct _ size
+
+theorem hd (s : Profile) (tag : String) (parts : List Bytes)
+    (size : (Packed.derive s 130 tag parts).size = 130) :
+    let block := Packed.derive s 130 tag parts
+    (convertDraw (block.extract 0 66), block.extract 66 130) = Packed.split s tag parts ∧
+    (block.extract 66 130).size = 64 := by
+  intro block
+  have h : block.size = 130 := size
+  rw [convert_correct _ (by simp [h])]
+  exact ⟨rfl, by simp [h]⟩
+
 -- A drawn scalar and a received scalar have different acceptance rules.
 -- Connect our byte model directly to the checked (fallible) upstream model.
 def batchWeight (bs : Bytes) : Option Nat := do
@@ -121,7 +145,7 @@ theorem coefficient_exact (bs : Bytes) : batchWeight bs = coefficient bs := by
 def absorb (h data : Bytes) := (h ++ be 8 data.size) ++ data
 
 def transcript (s : Profile) (len : Nat) (label : String) (parts : List Bytes) :=
-  let init := [text "libp521/v4", text s.id, text label].foldl absorb #[]
+  let init := [text domain, text s.id, text label].foldl absorb #[]
   s.expand (parts.foldl absorb (init ++ be 8 len)) len
 
 theorem transcript_exact (s : Profile) (len : Nat) (label : String) (parts : List Bytes) :
@@ -129,10 +153,10 @@ theorem transcript_exact (s : Profile) (len : Nat) (label : String) (parts : Lis
   have step : absorb = fun h data => h ++ frame data := by
     funext h data
     simp [absorb, frame, Array.append_assoc]
-  simp [transcript, step, derive]
+  simp [transcript, step, derive, domain]
 
 def scalarDraw (s : Profile) (label : String) (parts : List Bytes) :=
-  splitReduce (transcript s 66 label parts)
+  convertDraw (transcript s 66 label parts)
 
 -- The only XOF hypothesis here concerns output length, not randomness.
 def Width (s : Profile) := ∀ input len, (s.expand input len).size = len
@@ -171,19 +195,55 @@ theorem shake_width : Width shake := by
 theorem hash_exact (s : Profile) (width : Width s) (label : String) (parts : List Bytes) :
     scalarDraw s label parts = hash s label parts := by
   rw [scalarDraw, transcript_exact]
-  exact split_correct _ (width _ _)
+  exact convert_correct _ (width _ _)
+
+-- Model left zero extension of a big-endian short challenge. Neither
+-- truncation after a wider request nor modular wrap is permitted here.
+def pad (bs : Bytes) := (List.replicate 34 (0 : UInt8) ++ bs.toList).toArray
+
+theorem pad_exact (bs : Bytes) : num (pad bs) = num bs := by
+  have zeroes (k : Nat) :
+      num (List.replicate k (0 : UInt8) ++ bs.toList).toArray = num bs := by
+    induction k with
+    | zero => simp
+    | succ k ih =>
+      rw [List.replicate_succ, List.cons_append, num_cons, ih]
+      simp
+  exact zeroes 34
+
+theorem short_exact (bs : Bytes) (size : bs.size = 32) :
+    (pad bs).size = 66 ∧ num bs < n ∧ once (num (pad bs)) = num bs % 2^256 := by
+  have bound := num_tail_bound bs.toList
+  rw [Array.toArray_toList, Array.length_toList, size, show 256^32 = 2^256 by decide] at bound
+  have small := Nat.lt_trans bound (show 2^256 < n by decide)
+  refine ⟨by simp [pad, size], small, ?_⟩
+  rw [pad_exact, once, ite_eq_left small, Nat.mod_eq_of_lt bound]
+
+def challenge (s : Profile) (parts : List Bytes) :=
+  if short then once (num (pad (transcript s 32 "schnorr/challenge" parts)))
+  else scalarDraw s "schnorr/challenge" parts
+
+theorem challenge_exact (s : Profile) (width : Width s) (parts : List Bytes) :
+    challenge s parts = if short then num (derive s 32 "schnorr/challenge" parts) % 2^256
+                        else hash s "schnorr/challenge" parts := by
+  unfold challenge
+  split
+  · rw [transcript_exact]
+    exact (short_exact _ (width _ _)).2.2
+  · exact hash_exact s width _ _
 
 def signBytes (s : Profile) (d : Nat) (msg aux : Bytes) :=
   let pk := pack (base d)
   let w := (be 66 d).zipWith (· ^^^ ·) (transcript s 66 "schnorr/aux" [aux])
   let k := scalarDraw s "schnorr/nonce" [w,pk,msg]
   let r := pack (base k)
-  let e := scalarDraw s "schnorr/challenge" [r,pk,msg]
+  let e := challenge s [r,pk,msg]
   r ++ be 66 ((k+e*d)%n)
 
 theorem sign_bytes_exact (s : Profile) (width : Width s) (d : Nat) (msg aux : Bytes) :
     signBytes s d msg aux = schnorr s d msg aux := by
-  simp only [signBytes, transcript_exact, hash_exact s width, schnorr, response]
+  simp only [signBytes, transcript_exact, hash_exact s width, challenge_exact s width, schnorr, response]
+  rfl
 
 -- Model failure before release as well as the successful response.
 def checked (s : Profile) (sk msg aux : Bytes) : Option Bytes := do
@@ -202,7 +262,7 @@ theorem checked_exact (s : Profile) (width : Width s) (sk msg aux : Bytes) :
 
 def expandNode (s : Profile) (tag : String) (parts : List Bytes) :=
   let block := transcript s 130 tag parts
-  (splitReduce (block.extract 0 66), block.extract 66 130)
+  (convertDraw (block.extract 0 66), block.extract 66 130)
 
 theorem expand_exact (s : Profile) (width : Width s) (tag : String) (parts : List Bytes) :
     expandNode s tag parts = split s tag parts := by
@@ -246,7 +306,7 @@ def hex (bs : Bytes) : String := Id.run do
 
 end Wire
 
--- Columns: raw input, full reduction, canonical scalar, batch coefficient.
+-- Columns: raw input, full reduction, masked reduction, canonical scalar, batch coefficient.
 def main : IO Unit := do
   for x in [0,1,2^520-1,2^520,n-1,n,n+1,2^521-1,2^521,2^521+1,
       2^527+1,127*n,128*n-1,128*n,2^528-1] do
@@ -254,4 +314,4 @@ def main : IO Unit := do
     let a := Wire.mask bs
     let strict := if x < n then "yes" else "no"
     let weight := if 0 < a ∧ a < n then Wire.hex (be 66 a) else "-"
-    IO.println s!"{Wire.hex bs} {Wire.hex (be 66 (Wire.splitReduce bs))} {strict} {weight}"
+    IO.println s!"{Wire.hex bs} {Wire.hex (be 66 (Wire.splitReduce bs))} {Wire.hex (be 66 (Wire.once a))} {strict} {weight}"

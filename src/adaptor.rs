@@ -1,9 +1,9 @@
 //! Schnorr adaptor signatures. Anyone with a pre-signature and the
 //! completed signature can recover the adaptor secret. Use a dedicated
 //! secret, never a signing key or a wallet derivation scalar.
-use crate::{
-    Error, PublicKey, Result, Scalar, SigningKey, challenge, checked, draw, encode_signature,
-    parse_signature,
+use super::{
+    Error, PublicKey, Result, Scalar, Signature, SigningKey, challenge, checked, draw,
+    encode_expanded, parse_expanded, parse_signature,
 };
 use p521::elliptic_curve::subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
@@ -65,13 +65,13 @@ impl SigningKey {
 impl PreSignature {
     /// Require canonical encodings. Call [Self::verify] to check the equation.
     pub fn from_bytes(bytes: &[u8; 132]) -> Result<Self> {
-        let (r, z) = parse_signature(bytes)?;
+        let (r, z) = parse_expanded(bytes)?;
         Ok(Self { r, z })
     }
 
     /// Encode the pre-signature with the original commitment parity.
     pub fn to_bytes(self) -> [u8; 132] {
-        encode_signature(self.r, self.z)
+        encode_expanded(self.r, self.z)
     }
 
     /// Verify zG = R - T + eP, excluding zero signing nonces.
@@ -93,7 +93,7 @@ impl PreSignature {
         msg: &[u8],
         adaptor: PublicKey,
         secret: &AdaptorSecret,
-    ) -> Result<[u8; 132]> {
+    ) -> Result<Signature> {
         super::equation(super::generator_mul(&secret.0.secret()), adaptor.point())?;
         self.verify(key, msg, adaptor)?;
         checked(key, msg, self.r, self.z + secret.0.secret())
@@ -105,7 +105,7 @@ impl PreSignature {
         key: PublicKey,
         msg: &[u8],
         adaptor: PublicKey,
-        signature: &[u8; 132],
+        signature: &Signature,
     ) -> Result<AdaptorSecret> {
         let (r, s) = parse_signature(signature)?;
         if r != self.r {

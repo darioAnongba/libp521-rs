@@ -248,7 +248,7 @@ impl Roster {
         msg: &[u8; 32],
         pairs: &[[u8; 132]],
         shares: &[[u8; 66]],
-    ) -> Result<[u8; 132]> {
+    ) -> Result<super::Signature> {
         if shares.len() != self.members.len() {
             return Err(Error::Session);
         }
@@ -350,11 +350,22 @@ impl Session<'_> {
 
 #[test]
 fn session_vectors() {
-    for (first, expected) in [
-        (8, include_str!("../tests/vectors/session.txt")),
-        (10, include_str!("../tests/vectors/preprocess.txt")),
-        (12, include_str!("../tests/vectors/tweaked.txt")),
-    ] {
+    macro_rules! vectors {
+        ($dir:literal) => {
+            [
+                include_str!(concat!("../tests/vectors/", $dir, "session.txt")),
+                include_str!(concat!("../tests/vectors/", $dir, "preprocess.txt")),
+                include_str!(concat!("../tests/vectors/", $dir, "tweaked.txt")),
+            ]
+        };
+    }
+    let cases = match super::VERSION {
+        4 => vectors!(""),
+        5 => vectors!("v5/"),
+        6 => vectors!("v6/"),
+        _ => unreachable!(),
+    };
+    for (first, expected) in [8, 10, 12].into_iter().zip(cases) {
         check_session(first, expected);
     }
 }

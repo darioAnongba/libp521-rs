@@ -210,12 +210,12 @@ fn batch_includes_musig_signature() {
 #[test]
 fn private_import_strict_at_scalar_boundaries() {
     for row in include_str!("vectors/wire.txt").lines() {
-        let mut fields = row.split_whitespace();
-        let bytes: [u8; 66] = hex::decode(fields.next().unwrap())
-            .unwrap()
-            .try_into()
-            .unwrap();
-        let canonical = fields.nth(1).unwrap() == "yes";
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let [input, _, _, strict, _] = fields[..] else {
+            panic!("bad wire vector");
+        };
+        let bytes: [u8; 66] = hex::decode(input).unwrap().try_into().unwrap();
+        let canonical = strict == "yes";
         match SigningKey::from_bytes(&bytes) {
             Ok(key) => {
                 assert!(canonical && bytes != [0; 66]);

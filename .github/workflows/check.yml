@@ -12,6 +12,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: cargo +stable fmt --check
+      - run: rustfmt +stable --edition=2024 --check tests/support/*.rs
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked --release
       - run: cargo +stable doc --locked --no-deps
@@ -20,6 +21,17 @@ jobs:
       - run: cargo +stable bench --locked --bench protocols -- --test
 
   lean:
+    name: Lean (${{ matrix.draft }})
+    strategy: &references
+      fail-fast: false
+      matrix:
+        include:
+          - draft: v4
+            revision: e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14
+          - draft: v5
+            revision: 53f98476a83cc1d8c08920dbde0baa3b359eefb0
+          - draft: v6
+            revision: a19d6d29309f57b46885c9ead8d6605faef9c403
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -28,13 +40,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: Roasbeef/libp521
-          ref: 848ce8e45789d1e3e310203b5d0944752354abce
+          ref: ${{ matrix.revision }}
           path: reference
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y elan
       - run: scripts/check-reference.sh reference
 
   interop:
+    name: Go interop (${{ matrix.draft }})
+    strategy: *references
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,7 +58,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: Roasbeef/libp521
-          ref: 848ce8e45789d1e3e310203b5d0944752354abce
+          ref: ${{ matrix.revision }}
           path: reference
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
