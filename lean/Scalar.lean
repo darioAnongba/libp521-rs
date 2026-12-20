@@ -124,13 +124,3 @@ theorem sub_decoded (a b c : Nat) (hb : b < order) (hc : c < order)
   omega
 
 end Packed521.Scalar
-
--- Lock the Rust harness's word order, modulus and representation to
--- the model with boundary examples generated independently of Rust.
-open Packed521 Packed521.Scalar in
-def main : IO Unit := do
-  for (label, x) in [("order",order), ("one",encode 1), ("last",encode (order-1)),
-                     ("bit520",encode (2^520)), ("r2",r2), ("inverse",inverse),
-                     ("negInv",negInv)] do
-    let words := (List.range 9).map fun i => toString ((x >>> (64*i)).toUInt64)
-    IO.println (String.intercalate " " (label :: words))

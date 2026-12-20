@@ -79,6 +79,7 @@ fn conversion_parameters() {
     assert_eq!(p.one().to_words(), vector("one"));
     assert_eq!(p.r2().to_words(), vector("r2"));
     assert_eq!(p.mod_neg_inv().0, vector("negInv")[0]);
+    assert_eq!(p.mod_inv().to_words(), [vector("negInv")[0].wrapping_neg()]);
 }
 
 #[test]
@@ -184,4 +185,26 @@ fn square_correction() {
         SigningKey::from_bytes(&be_bytes(&unreduced)),
         Err(Error::Scalar)
     ));
+}
+
+#[test]
+fn inverses_match_lean() {
+    assert!(bool::from(Scalar::ZERO.invert().is_none()));
+    for name in ["one", "last", "bit520", "r2", "inverse"] {
+        let x = from_raw(vector(name));
+        assert_eq!(raw(x.invert().unwrap()), vector(&format!("inv_{name}")));
+    }
+}
+
+#[test]
+fn inverses_are_canonical_and_adjusted() {
+    let r2 = Uint::from_words(vector("r2"));
+    let n = NistP521::ORDER.as_nz_ref();
+    for x in residues() {
+        let inverse = from_raw(x.to_words()).invert().unwrap();
+        let y = Uint::from_words(raw(inverse));
+        assert!(y < *n.as_ref());
+        assert_eq!(wide_mod(x, y), r2);
+        assert_ne!(wide_mod(x, y.add_mod(&Uint::ONE, n)), r2);
+    }
 }
