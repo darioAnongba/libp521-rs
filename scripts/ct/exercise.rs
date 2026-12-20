@@ -42,6 +42,53 @@ fn isolated_sources() {
     }
 }
 
+// Only one byte is undefined. Neither a marked key nor the adaptor point
+// can supply the marks required in the unreleased responses.
+fn auxiliary_endpoints() {
+    let key = SigningKey::from_bytes(&[1; 66]).unwrap();
+    let mut dedicated = [0; 66];
+    dedicated[65] = 11;
+    let point = AdaptorSecret::from_bytes(&dedicated).unwrap().point();
+    for i in [0, 31] {
+        let mut aux = [7; 32];
+        ct_probe::secret::<1>((&mut aux[i..=i]).try_into().unwrap());
+        let marks = ct_probe::marked(&aux);
+        assert_eq!(marks, std::array::from_fn(|j| if j == i { 255 } else { 0 }));
+        check_signature(&key.sign(b"endpoint", &aux).unwrap());
+        let pre = key.pre_sign(b"endpoint", point, &aux).unwrap();
+        check_signature(&pre.to_bytes());
+    }
+}
+
+// Keep the response private through the same parser and equation used by
+// self-verification. Invalid inputs must fail at their expected boundary.
+fn response_boundaries() {
+    use p521_bitcoin::Error;
+    let key = SigningKey::from_bytes(&[1; 66]).unwrap();
+    let msg = b"response bounds";
+    let sig = key.sign(msg, &[0; 32]).unwrap();
+    let last: [u8; 66] = (-Scalar::ONE).to_bytes().into();
+    let mut order = last;
+    order[65] += 1;
+    for (bytes, expected) in [
+        ([0; 66], Error::Verification),
+        (last, Error::Verification),
+        (order, Error::Scalar),
+    ] {
+        let response = private(bytes);
+        let mut candidate = sig;
+        let n = candidate.len();
+        if n == 131 {
+            candidate[0] = (candidate[0] & !2) | ((response[0] & 1) << 1);
+        } else {
+            candidate[66] = response[0];
+        }
+        candidate[n - 65..].copy_from_slice(&response[1..]);
+        check_signature(&candidate);
+        assert_eq!(key.public_key().verify(msg, &candidate), Err(expected));
+    }
+}
+
 // Isolate the two secret inputs to the HD importer. The normal child tweak
 // uses the chain and parent point. Hardened derivation uses the scalar.
 fn envelope_sources() {
@@ -85,6 +132,8 @@ fn envelope_sources() {
 pub(super) fn run() {
     check_scalar(&SigningKey::generate().unwrap().to_bytes());
     isolated_sources();
+    auxiliary_endpoints();
+    response_boundaries();
     envelope_sources();
     let last: [u8; 66] = (-Scalar::ONE).to_bytes().into();
     check_scalar(&SigningKey::from_bytes(&private(last)).unwrap().to_bytes());

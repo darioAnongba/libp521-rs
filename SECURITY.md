@@ -50,6 +50,13 @@ marks. In a compact header only bit 1 must stay marked through the
 self-check. Every other header bit and the public point must be defined.
 It exercises auxiliary randomness, adaptor secrets and MuSig2 entropy
 with unmarked signing keys so a marked key cannot mask a missing annotation.
+With a fixed unmarked key and adaptor point, the driver marks just the first
+or last auxiliary byte and checks the response of both signing paths.
+It also exercises self-verification's parser and equation with a marked
+response of zero, the group order minus one and the group order. Only
+the last input must fail scalar parsing. The first two fail the equation
+for the selected synthetic signature.
+
 For private HD envelopes the driver marks the 64-byte chain code and
 66-byte scalar independently, together and neither. It checks the shadow
 of the header, chain and key after import, private and public export, and
