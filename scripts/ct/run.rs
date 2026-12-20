@@ -1,6 +1,9 @@
 use p521::{
-    Scalar,
-    elliptic_curve::subtle::{ConditionallySelectable, ConstantTimeEq},
+    ProjectivePoint as Point, Scalar,
+    elliptic_curve::{
+        Group,
+        subtle::{ConditionallySelectable, ConstantTimeEq},
+    },
 };
 fn private<const N: usize>(mut value: [u8; N]) -> [u8; N] {
     ct_probe::secret(&mut value);
@@ -46,6 +49,39 @@ fn native_selection() {
     }
 }
 
+// Keep the fixed-base product private through comparison with a
+// variable-base product computed from the unmarked synthetic input.
+fn check_generator(mut bytes: [u8; 66], index: usize) {
+    let expected = Point::GENERATOR * Scalar::from_bytes(&bytes.into()).unwrap();
+    ct_probe::secret::<1>((&mut bytes[index..=index]).try_into().unwrap());
+    let k = Scalar::from_bytes(&bytes.into()).unwrap_or(Scalar::ZERO);
+    let same = Point::mul_by_generator(&k).ct_eq(&expected).unwrap_u8();
+    assert_ne!(ct_probe::marked(&[same]), [0]);
+    assert_eq!(ct_probe::public(same), 1);
+}
+
+fn generator_windows() {
+    // Exercise every signed low digit (-8 through 7) near both ends.
+    // A high nibble of 7 carries exactly when the low digit is negative.
+    for index in [65, 1] {
+        for nibble in 0..16 {
+            let mut bytes = [0; 66];
+            bytes[index] = 0x70 | nibble;
+            check_generator(bytes, index);
+        }
+    }
+    // Propagate a carry all the way into the top byte.
+    let mut chain = [0xff; 66];
+    chain[0] = 0;
+    chain[65] = 0x78;
+    check_generator(chain, 65);
+    for bit in [0, 1] {
+        let mut top = [0; 66];
+        top[0] = bit;
+        check_generator(top, 0);
+    }
+}
+
 macro_rules! exercise {
     ($draft:ident) => {
         mod $draft {
@@ -74,6 +110,7 @@ fn main() {
     assert_eq!(ct_probe::marked(&private([0; 8])), [255; 8]);
     assert_eq!(ct_probe::marked(&ct_probe::public(private([1; 8]))), [0; 8]);
     native_selection();
+    generator_windows();
     v4::run();
     v5::run();
     v6::run();

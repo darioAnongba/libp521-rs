@@ -92,7 +92,16 @@ jobs:
       - run: scripts/check-go.sh reference
 
   secret-flow:
-    runs-on: ubuntu-latest
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: secret-flow
+            runner: ubuntu-latest
+          - name: secret-flow (arm64)
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

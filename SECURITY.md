@@ -70,11 +70,17 @@ establish how much entropy an output contains.
 The [scalar proofs](lean/README.md#rust-implementation-checks) use portable
 conditional moves for some checks. The native driver exercises equality
 and conditional selection with both predicate outcomes marked, revealing
-only the final synthetic predicate for comparison. CI runs the driver with
-the default release settings and with ThinLTO.
+only the final synthetic predicate for comparison.
 
-This tests data-dependent branches and addresses in executed paths for one
-compiler and target. It cannot certify constant-time behavior, rule out
+For fixed-base multiplication, the driver marks a single byte and exercises
+all signed radix-16 digits near each end of the scalar, a carry chain into
+the top byte, zero and bit 520. The result must retain marks through the
+equality check against an independently computed variable-base product.
+Only that final comparison bit is released. CI runs the driver on Linux
+x86-64 and ARM64 with default release settings and with ThinLTO.
+
+This tests data-dependent branches and addresses in executed paths for the
+tested compilers and targets. It cannot certify constant-time behavior, rule out
 operand-dependent instruction latency, model all microarchitectural effects
 or cover a production binary whose optimization differs. Recheck after
 changes to arithmetic, compiler, features or target. The C shim and Rust
