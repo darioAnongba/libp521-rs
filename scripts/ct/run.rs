@@ -49,15 +49,51 @@ fn native_selection() {
     }
 }
 
+// Require the comparison to depend on the marked input. Reveal only its
+// final bit, keeping both the stored residue and scalar bytes marked.
+fn check_match<T: ConstantTimeEq + ?Sized>(actual: &T, expected: &T) {
+    let same = actual.ct_eq(expected).unwrap_u8();
+    assert_ne!(ct_probe::marked(&[same]), [0]);
+    assert_eq!(ct_probe::public(same), 1);
+}
+
+fn montgomery_conversion() {
+    use primefield::MontyFieldElement;
+
+    let raw = |s| MontyFieldElement::from(s).to_montgomery_words();
+    let from_raw = |words| Scalar::from(MontyFieldElement::from_montgomery_words(words));
+    let mut unit = [0; 9];
+    unit[0] = 1;
+    // The unscaled word 1 represents R⁻¹. Its import needs the final
+    // subtraction, while the import of scalar 1 does not.
+    for public in [Scalar::ZERO, Scalar::ONE, from_raw(unit), -Scalar::ONE] {
+        let bytes: [u8; 66] = public.to_bytes().into();
+        let words = raw(public);
+        for i in 0..bytes.len() {
+            let mut input = bytes;
+            ct_probe::secret::<1>((&mut input[i..=i]).try_into().unwrap());
+            let parsed = Scalar::from_bytes(&input.into());
+            assert_eq!(ct_probe::public(parsed.is_some().unwrap_u8()), 1);
+            check_match(&raw(parsed.unwrap_or(Scalar::ZERO))[..], &words[..]);
+        }
+
+        // Start export afresh, independently of the marked parser.
+        for i in 0..words.len() {
+            let mut residue = words;
+            residue[i] = u64::from_le_bytes(private(words[i].to_le_bytes()));
+            let out = from_raw(residue).to_bytes();
+            check_match(out.as_slice(), &bytes[..]);
+        }
+    }
+}
+
 // Keep the fixed-base product private through comparison with a
 // variable-base product computed from the unmarked synthetic input.
 fn check_generator(mut bytes: [u8; 66], index: usize) {
     let expected = Point::GENERATOR * Scalar::from_bytes(&bytes.into()).unwrap();
     ct_probe::secret::<1>((&mut bytes[index..=index]).try_into().unwrap());
     let k = Scalar::from_bytes(&bytes.into()).unwrap_or(Scalar::ZERO);
-    let same = Point::mul_by_generator(&k).ct_eq(&expected).unwrap_u8();
-    assert_ne!(ct_probe::marked(&[same]), [0]);
-    assert_eq!(ct_probe::public(same), 1);
+    check_match(&Point::mul_by_generator(&k), &expected);
 }
 
 fn generator_windows() {
@@ -110,6 +146,7 @@ fn main() {
     assert_eq!(ct_probe::marked(&private([0; 8])), [255; 8]);
     assert_eq!(ct_probe::marked(&ct_probe::public(private([1; 8]))), [0; 8]);
     native_selection();
+    montgomery_conversion();
     generator_windows();
     v4::run();
     v5::run();

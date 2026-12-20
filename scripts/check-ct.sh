@@ -10,7 +10,14 @@ ar rcs "$tmp/libct_mark.a" "$tmp/mark.o"
 rustc --edition=2024 --crate-name ct_probe --crate-type rlib -O scripts/ct/probe.rs -o "$tmp/libct_probe.rlib"
 # Keep the driver out of the shipped targets. Use the same locked package
 # and let Cargo locate dependencies even with a non-default build directory.
-cp Cargo.toml Cargo.lock README.md "$tmp/"
+# Give the driver access to raw Montgomery words without enabling other
+# dev dependencies and their extra features (e.g. num-traits/std).
+awk -v field="$(grep '^primefield = ' Cargo.toml)" '
+    /^primefield = / { next }
+    /^\[dev-dependencies\]/ { print field }
+    { print }
+' Cargo.toml > "$tmp/Cargo.toml"
+cp Cargo.lock README.md "$tmp/"
 cp -R src "$tmp/"
 cp scripts/ct/run.rs scripts/ct/exercise.rs "$tmp/"
 mkdir "$tmp/benches"

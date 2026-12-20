@@ -72,6 +72,14 @@ conditional moves for some checks. The native driver exercises equality
 and conditional selection with both predicate outcomes marked, revealing
 only the final synthetic predicate for comparison.
 
+The driver checks [Montgomery conversion](lean/README.md#montgomery-conversion)
+in each direction. It marks one of the 66 input bytes at a time on import,
+then starts from clean residues and marks one of the nine words at a time
+on export. The cases include zero, one, the inverse of the Montgomery radix
+and the order minus one. They exercise both outcomes of the final subtraction.
+Only the validity and equality bits are released. The equality bit must
+still carry a mark before release.
+
 For fixed-base multiplication, the driver marks a single byte and exercises
 all signed radix-16 digits near each end of the scalar, a carry chain into
 the top byte, zero and bit 520. The result must retain marks through the
