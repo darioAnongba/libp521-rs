@@ -86,8 +86,10 @@ to an unmarked product. Both signs of one exercise the two final correction
 outcomes. Each comparison must retain a mark until its result is released.
 
 The [inversion checks](lean/README.md#scalar-inversion) exercise the
-fixed-schedule scalar `invert` path on zero, ±1 and ±3. The driver marks
-one stored word per run. It requires a marked rejection bit for zero.
+fixed-schedule scalar `invert` path on zero, ±1 and ±3. Both inversion
+and product checks also use raw residues of the form `3 × 2^r`. They
+include 61, 62 and 63 initial even steps and a run of 519. The driver
+marks one stored word per run. It requires a marked rejection bit for zero.
 For nonzero inputs it keeps the inverse private through multiplication by
 the original unmarked input and comparison with one. This covers scalar
 inversion only. Coordinate field inversion uses a different modulus.

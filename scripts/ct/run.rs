@@ -95,10 +95,24 @@ fn montgomery_conversion() {
     }
 }
 
+// Use raw words so the inversion loop sees the desired low bits before
+// any conversion. These cover the four cases in the convergence proof,
+// including swaps around the 62-step batch boundary.
+fn arithmetic_cases() -> impl Iterator<Item = Scalar> {
+    let three = Scalar::ONE.double() + Scalar::ONE;
+    let prefixes = [0, 1, 2, 3, 61, 62, 63, 519].map(|r| {
+        let x = primefield::bigint::Uint::<9>::from_u64(3).shl_vartime(r);
+        from_raw(x.to_words())
+    });
+    [Scalar::ZERO, Scalar::ONE, -Scalar::ONE, three, -three]
+        .into_iter()
+        .chain(prefixes)
+}
+
 fn montgomery_products() {
     let three = Scalar::ONE.double() + Scalar::ONE;
     // +1 and -1 exercise opposite final corrections when squared.
-    for x in [Scalar::ZERO, Scalar::ONE, -Scalar::ONE, three, -three] {
+    for x in arithmetic_cases() {
         let triple = x.double() + x;
         let square = x * x;
         for i in 0..9 {
@@ -111,8 +125,7 @@ fn montgomery_products() {
 }
 
 fn montgomery_inverses() {
-    let three = Scalar::ONE.double() + Scalar::ONE;
-    for x in [Scalar::ZERO, Scalar::ONE, -Scalar::ONE, three, -three] {
+    for x in arithmetic_cases() {
         for i in 0..9 {
             let inverse = marked_word(raw(x), i).invert();
             let valid = inverse.is_some().unwrap_u8();
