@@ -20,7 +20,7 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Wire](Wire.lean) | Left padding a 32-byte challenge preserves its integer and leaves it below the group order. The challenge uses a separate 32-byte request in v5/v6 | Uses only the squeeze length |
 | [Final](Final.lean) | Compact self-verification agrees with expanded verification. Every verified expanded signature has a unique compact wire encoding | Uses upstream Compact for v5/v6. The Rust bit layout is checked separately |
 | [Nonces](Nonces.lean) | Early, preprocessed and message-bound MuSig2 nonce derivation and adaptor nonce inputs agree with the pinned model. Substitution or omission of the signer's pair rejects and consumes an attempt | Does not model process rollback, signer authentication or freshness of entropy |
-| [Generator](Generator.lean) | Signed radix-16 digit bounds, carry recombination for every byte list, magnitude selection and the same modeled address sequence for all digits | Assumes correct table construction, group operations and constant-time conditional selection |
+| [Generator](Generator.lean) | The signed byte mask selects the right multiple for every digit from −8 to 8. The selected digits recombine to the input integer. The modeled P-521 scan visits the same 1,064 table entries in the same order for every input | Assumes correct table construction, group operations and constant-time conditional selection |
 | [Scalar](Scalar.lean) | The nine-word Montgomery representation is reversible modulo the draft order. The integer sum check implies modular addition and subtraction after decoding | Models the harness's comparison and carry logic. Assumes the Rust word representation corresponds to the model |
 | [Invariants](Invariants.lean) | Normal child, signing, partial response and summing checked shares | Assumes the stated group action laws |
 | [Invariants](Invariants.lean) | Tweak accumulation and one response correction | Assumes finite intermediate points and the verified sum equation |
@@ -39,16 +39,26 @@ and preserves the chain and key bytes. Encoding replaces every byte of
 an arbitrary destination and round trips valid metadata with any payload.
 These checks stop before curve membership and scalar arithmetic.
 
-[Eleven scalar harnesses](../verify/scalar.rs) run separately with
-`scripts/check-scalars.sh`. They use the locked `p521` and `primefield` crates.
+[Twelve scalar harnesses](../verify/scalar.rs) run separately with
+`scripts/check-scalars.sh`. They use the locked `p521`, `primefield` and
+`primeorder` crates.
 
 | Kani pass | Symbolic inputs | What is checked |
 | --- | --- | --- |
 | Default 64-bit backend | All pairs of canonical Montgomery residues | Addition and subtraction return the unique canonical result. Doubling and negation satisfy the same sum relation. Coverage checks reach both zero inputs and modular wraparound. |
 | Default 64-bit backend | Any 66-byte draw and any 32-byte challenge | The v6 mask retains exactly the low 521 bits. The short challenge has a 34-byte zero prefix and an unchanged suffix before reduction. |
 | Default 64-bit backend | Independent 66-byte secret and mask arrays | The shared in-place nonce mask uses the corresponding bit of each input at every position. No scalar mask is applied to this string. |
+| Generator recoding | Any 66-byte representation | The locked `Radix16Decomposition` produces exactly the 132 signed digits and final carry specified by the recurrence in `Generator.accum`. |
 | Portable conditional moves | All 66-byte inputs | The response parser accepts exactly integers below the group order, including zero. This assertion concerns acceptance only. |
 | Portable conditional moves | Canonical Montgomery residues and either selection bit | Scalar equality and conditional selection agree with word comparison and selection. `SigningKey::from_scalar` rejects zero and preserves every accepted residue. |
+
+Only the generator harness replaces `Scalar::to_repr` with a symbolic
+66-byte array. This isolates recoding from Montgomery conversion and lets
+the proof include inputs above the group order. Coverage checks reach two
+consecutive −8 digits and a final carry of one. The latter cannot occur
+for a canonical P-521 scalar. [Native tests](../tests/generator.rs) check
+a carry chain using real scalar serialization and compare all 67 tables
+against repeated addition and doubling for every supported signed digit.
 
 For addition, the independent integer check requires a canonical result
 `c` and either `a + b = c` or `a + b = c + n`. For subtraction it checks

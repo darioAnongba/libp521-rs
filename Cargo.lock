@@ -619,6 +619,7 @@ dependencies = [
  "hex",
  "p521",
  "primefield",
+ "primeorder",
  "serde_json",
  "sha3",
  "zeroize",

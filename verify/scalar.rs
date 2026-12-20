@@ -132,6 +132,46 @@ fn auxiliary_mask() {
     kani::cover!(out[65] != secret[65]);
 }
 
+// Check the locked recoder for *all* 66-byte inputs, even those beyond
+// the group order. Only this harness replaces serialization. The actual
+// PrimeFieldExt byte order and Radix16Decomposition code still run.
+mod generator {
+    use super::*;
+    use primeorder::{PrimeField, Radix16Decomposition, Radix16Digits};
+
+    thread_local! {
+        static INPUT: std::cell::Cell<[u8; 66]> = const { std::cell::Cell::new([0; 66]) };
+    }
+
+    #[allow(dead_code, reason = "Called by Kani in place of to_repr")]
+    fn representation(_: &Scalar) -> p521::FieldBytes {
+        INPUT.get().into()
+    }
+
+    #[kani::proof]
+    #[kani::stub(<Scalar as PrimeField>::to_repr, representation)]
+    #[kani::unwind(135)]
+    fn digits() {
+        let bytes: [u8; 66] = kani::any();
+        INPUT.set(bytes);
+        let digits = Radix16Decomposition::<Radix16Digits<NistP521>>::new(&Scalar::ZERO);
+        // Compare with Generator.accum in wider arithmetic, low byte first.
+        let mut carry = 0i16;
+        for i in 0..66 {
+            let byte = i16::from(bytes[65 - i]);
+            let low = byte % 16 + carry;
+            let high = byte / 16 + (low + 8) / 16;
+            carry = (high + 8) / 16;
+            assert_eq!(i16::from(digits[2 * i]), low - 16 * ((low + 8) / 16));
+            assert_eq!(i16::from(digits[2 * i + 1]), high - 16 * carry);
+        }
+        assert_eq!(i16::from(digits[132]), carry);
+        kani::cover!(digits[0] == -8 && digits[1] == -8);
+        // A final carry is reachable only because the input is unrestricted.
+        kani::cover!(digits[132] == 1);
+    }
+}
+
 // cmov uses native inline assembly on x86-64 and AArch64. These harnesses
 // run separately with the dependency's portable cfg(miri) implementation.
 // They check functional results only. No assembly or latency claim.

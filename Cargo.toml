@@ -16,6 +16,7 @@ getrandom = "0.4"
 [dev-dependencies]
 bitcoin = "0.32.103"
 primefield = { version = "0.14", default-features = false }
+primeorder = { version = "0.14", default-features = false }
 criterion = "0.8"
 hex = "0.4"
 serde_json = "1"
