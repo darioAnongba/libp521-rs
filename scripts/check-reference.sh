@@ -17,7 +17,8 @@ fi
 lean -DwarningAsError=true lean/Generator.lean
 lean -DwarningAsError=true --root="lean/$draft" -o "$tmp/Rules.olean" "lean/$draft/Rules.lean"
 lean -DwarningAsError=true --root=lean -o "$tmp/Invariants.olean" lean/Invariants.lean
-lean -DwarningAsError=true --run lean/Scalar.lean > "$tmp/scalar"
+lean -DwarningAsError=true --root=lean -o "$tmp/Scalar.olean" --run lean/Scalar.lean > "$tmp/scalar"
+lean -DwarningAsError=true lean/Montgomery.lean
 diff -u tests/vectors/scalar.txt "$tmp/scalar"
 lean -DwarningAsError=true --root=lean -o "$tmp/Wire.olean" --run lean/Wire.lean > "$tmp/wire"
 lean -DwarningAsError=true lean/Envelope.lean

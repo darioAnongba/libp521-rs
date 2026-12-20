@@ -5,8 +5,8 @@ use primefield::MontyFieldElement;
 
 type Words = [u64; 9];
 
-// The backend represents x as x·2^576 mod n. The harness never converts
-// through field multiplication. See lean/Scalar.lean for the decoding law.
+// The backend represents x as x·2^576 mod n. The sum checks use the raw
+// words directly. See lean/Scalar.lean for the decoding law.
 const N: Words = NistP521::ORDER.as_ref().to_words();
 
 fn from_raw(w: Words) -> Scalar {
@@ -18,9 +18,13 @@ fn raw(x: Scalar) -> Words {
 }
 
 fn canonical(w: &Words) -> bool {
+    below(w, &N)
+}
+
+fn below(w: &Words, bound: &Words) -> bool {
     for i in (0..9).rev() {
-        if w[i] != N[i] {
-            return w[i] < N[i];
+        if w[i] != bound[i] {
+            return w[i] < bound[i];
         }
     }
     false
@@ -92,6 +96,33 @@ fn negation() {
     let c = raw(-from_raw(a));
     assert!(canonical(&c));
     check_sum(a, c, [0; 9]);
+}
+
+// Uint::add_mod with a zero addend calls the same try_sub_with_carry
+// as Montgomery import, with zero carry and the full unreduced value.
+#[kani::proof]
+fn montgomery_correction() {
+    use primefield::bigint::Uint;
+    let x: Words = kani::any();
+    kani::assume(below(&x, &sum(N, N)));
+    let reduced = Uint::from_words(x)
+        .add_mod(&Uint::ZERO, NistP521::ORDER.as_nz_ref())
+        .to_words();
+    assert!(canonical(&reduced));
+    assert!(same(reduced, x) | same(sum(reduced, N), x));
+    kani::cover!(same(x, N));
+    kani::cover!(same(x, [0; 9]));
+}
+
+// The retrieval loop calls this primitive for every limb, including
+// the low word whose sum is discarded after cancellation.
+#[kani::proof]
+fn retrieve_column() {
+    use primefield::bigint::Limb;
+    let [x, y, z, carry]: [u64; 4] = kani::any();
+    let (low, high) = Limb(x).carrying_mul_add(Limb(y), Limb(z), Limb(carry));
+    let exact = u128::from(x) * u128::from(y) + u128::from(z) + u128::from(carry);
+    assert_eq!(u128::from(low.0) | (u128::from(high.0) << 64), exact);
 }
 
 // These check the exact input to Reduce. Wire.lean proves the integer
@@ -178,6 +209,45 @@ mod generator {
 #[cfg(miri)]
 mod portable {
     use super::*;
+
+    mod montgomery {
+        use super::*;
+        use primefield::bigint::{
+            Uint,
+            modular::{ConstMontyForm, ConstMontyParams},
+        };
+
+        // Replace only the arithmetic, preserving the real padding, byte order,
+        // range check and CtOption handling. Both identities see reduced words.
+        #[allow(dead_code, reason = "Kani stub for ConstMontyForm::new")]
+        fn import<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>(
+            x: &Uint<LIMBS>,
+        ) -> ConstMontyForm<MOD, LIMBS> {
+            ConstMontyForm::from_montgomery(*x)
+        }
+
+        #[allow(dead_code, reason = "Kani stub for ConstMontyForm::retrieve")]
+        fn export<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>(
+            x: &ConstMontyForm<MOD, LIMBS>,
+        ) -> Uint<LIMBS> {
+            x.to_montgomery()
+        }
+
+        #[kani::proof]
+        #[kani::stub(ConstMontyForm::new, import)]
+        #[kani::stub(ConstMontyForm::retrieve, export)]
+        #[kani::unwind(75)]
+        fn byte_order() {
+            let a = any_residue();
+            let bytes = from_raw(a).to_bytes();
+            for i in 0..66 {
+                assert_eq!(bytes[65 - i], (a[i / 8] >> (8 * (i % 8))) as u8);
+            }
+            let parsed = Scalar::from_bytes(&bytes);
+            assert!(bool::from(parsed.is_some()));
+            assert!(same(raw(parsed.unwrap_or(Scalar::ZERO)), a));
+        }
+    }
 
     // Check acceptance only. The returned value's Montgomery conversion
     // and the reduction of wide hash draws are separate obligations.

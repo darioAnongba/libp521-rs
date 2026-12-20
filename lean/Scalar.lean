@@ -1,7 +1,7 @@
 import Invariants
 
 /- Mathematical interpretation of the checks in verify/scalar.rs. The
-   Rust harness supplies symbolic Montgomery residues, not serialized keys.
+   arithmetic harnesses supply symbolic Montgomery residues.
    Here the modulus is the same concrete n used by Wire.same_order. -/
 namespace Packed521.Scalar
 set_option exponentiation.threshold 2048
@@ -9,11 +9,15 @@ set_option exponentiation.threshold 2048
 -- Nine little-endian 64-bit words on the 64-bit RustCrypto backend.
 def radix : Nat := 2^576
 def encode (x : Nat) := x * radix % order
-private def inverse : Nat :=
+def inverse : Nat :=
   0x101d0c9058c5d49e5c99c15be32440305bc1c0c06bdf1d2417d034c86210eb8702ce333ca9c7f07ec8807ada5b742c858cf30a7736c83e4bd8d3504188434cd7775
 def decode (a : Nat) := a * inverse % order
 
-private theorem inverse_ok : radix * inverse % order = 1 := by decide
+-- Import factor and low-word cancellation constant used by crypto-bigint.
+def r2 : Nat := radix * radix % order
+def negInv : Nat := (radix * inverse - 1) / order % 2^64
+
+theorem inverse_ok : radix * inverse % order = 1 := by decide
 
 theorem decode_encode (x : Nat) : decode (encode x) = x % order := by
   unfold decode encode
@@ -126,6 +130,7 @@ end Packed521.Scalar
 open Packed521 Packed521.Scalar in
 def main : IO Unit := do
   for (label, x) in [("order",order), ("one",encode 1), ("last",encode (order-1)),
-                     ("bit520",encode (2^520))] do
+                     ("bit520",encode (2^520)), ("r2",r2), ("inverse",inverse),
+                     ("negInv",negInv)] do
     let words := (List.range 9).map fun i => toString ((x >>> (64*i)).toUInt64)
     IO.println (String.intercalate " " (label :: words))
