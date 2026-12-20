@@ -26,6 +26,7 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Inversion](Inversion.lean) | Zero rejects. Every successful inversion returns a canonical residue whose Montgomery product with the input is one. A converged coprime nonzero input succeeds. | Full signed integers. Success uses coprimality. |
 | [Convergence](Convergence.lean) | After the 1,328 scheduled steps, the second remainder is zero for every canonical stored residue, including zero. | Uses the concrete order and the half-delta recurrence. No primality hypothesis is needed for convergence. |
 | [Jump](Jump.lean) | Low-word decisions agree with the full integers for up to 62 steps. Matrix entries stay bounded and the shift of the remainder pair is exact. | Assumes the signed step preserves the low 63 bits after each shift. Kani checks that step separately. |
+| [Wide](Wide.lean) | The two matrix rows, signed shifts and masked corrections produce the same state as each scheduled batch. | Uses exact signed products and sums. The word equations for negation and shifting are checked separately against Rust. |
 | [Invariants](Invariants.lean) | Normal child, signing, partial response and summing checked shares | Assumes the stated group action laws |
 | [Invariants](Invariants.lean) | Tweak accumulation and one response correction | Assumes finite intermediate points and the verified sum equation |
 | [Invariants](Invariants.lean) | Valid rows satisfy the weighted batch equation | Completeness for arbitrary weights. No soundness bound |
@@ -43,7 +44,8 @@ and preserves the chain and key bytes. Encoding replaces every byte of
 an arbitrary destination and round trips valid metadata with any payload.
 These checks stop before curve membership and scalar arithmetic.
 
-[Twenty scalar harnesses](../verify/scalar.rs) run separately with
+[Twenty scalar harnesses](../verify/scalar.rs) and [two wide arithmetic
+harnesses](../verify/wide.rs) run separately with
 `scripts/check-scalars.sh`. They use the locked `p521`, `primefield` and
 `primeorder` crates.
 
@@ -53,6 +55,7 @@ These checks stop before curve membership and scalar arithmetic.
 | Default 64-bit backend | All canonical Montgomery residues | Multiplication by zero in either operand position returns nine zero words. |
 | Default 64-bit backend | Any nine-word integer below twice the order | Adding zero modulo the order exercises the same final subtraction as import with a zero high carry. The result is canonical and differs from the input by zero or one order. |
 | [Montgomery rows](../verify/rows.rs) | Arbitrary accumulator words and bounded products | Each extracted nine-column loop computes the cancellation factor and stores the shifted result in place. The multiplication check includes the high carry. |
+| [SafeGCD wide helpers](../verify/wide.rs) | An arbitrary 640-bit value and either flag or batch width | Conditional negation propagates across all ten words. Shifting by 62 or 26 matches the two-word window at every position. |
 | Default 64-bit backend | Four arbitrary 64-bit words | The retrieval loop's `Limb::carrying_mul_add` returns the exact low and high halves of the product plus both addends. |
 | Default 64-bit backend | Any 66-byte draw and any 32-byte challenge | The v6 mask retains exactly the low 521 bits. The short challenge has a 34-byte zero prefix and an unchanged suffix before reduction. |
 | Default 64-bit backend | Independent 66-byte secret and mask arrays | The shared in-place nonce mask uses the corresponding bit of each input at every position. No scalar mask is applied to this string. |
@@ -145,11 +148,20 @@ steps for the block. The exact integer check `2n · 25^1328 < 33^1328`
 closes the proof. Batch adjustments leave both remainders and delta
 unchanged. A nonzero input coprime to `n` therefore succeeds.
 
+[The wide model](Wide.lean) bounds both remainders by the order and
+proves that shifting the signed matrix products recovers them exactly.
+For the coefficients, it models the wrapped low-word product, mask,
+subtraction and sign change on borrow. `batch_eq` proves agreement with
+the integer batch for both widths at every full-batch boundary.
+[Two Kani checks](../verify/wide.rs) call the locked negation and shift
+helpers directly. Only their visibility changes in the temporary package.
+`neg_word` and `shift_word` prove the reference word equations in Lean.
+
 [Native tests](../tests/scalar.rs) compare both final signs against
 [Lean-generated inverses](ScalarVectors.lean), reject zero and check
 the adjusted product by wide division, including deliberately altered
-results. Correspondence of the full Rust loops, including signed wide
-arithmetic, remains open.
+results. Proving the full Rust loops still requires connecting the
+widening products, signed sums, borrows and final reduction to the model.
 These checks make no timing claim.
 
 ### Arithmetic traces

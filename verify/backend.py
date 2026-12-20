@@ -76,10 +76,48 @@ def instrument(module, name, observer, anchor, event):
         print(f"pub use {module.stem}::trace_{name};", file=exports)
 
 
-def traces(tmp, root):
+def package(tmp, root, extra=""):
     # Cargo only sees the local override in this disposable package.
     shutil.copytree(root, tmp / "backend")
     modules = tmp / "backend/src/modular"
+    manifest = Path("Cargo.toml").read_text()
+    manifest += """
+[patch.crates-io]
+crypto-bigint = { path = "backend" }
+
+""" + extra
+    (tmp / "Cargo.toml").write_text(manifest)
+    # A path dependency has no registry source or checksum. Preserve the
+    # exact version and dependency graph in both temporary packages.
+    lock = Path("Cargo.lock").read_text()
+    start = lock.index('source = ', lock.index('name = "crypto-bigint"'))
+    end = lock.index("dependencies = ", start)
+    (tmp / "Cargo.lock").write_text(lock[:start] + lock[end:])
+    shutil.copytree("benches", tmp / "benches")
+    return modules
+
+
+def wide(tmp, root):
+    # Keep both helpers inside crypto-bigint so they use private Uint
+    # fields and bitlen conversions without substituting any code.
+    modules = package(tmp, root)
+    module = modules / "safegcd.rs"
+    text = module.read_text()
+    with (modules.parent / "modular.rs").open("a") as exports:
+        for name in ("conditional_negate_in_place_wide", "shr_in_place_wide"):
+            prefix = "const fn " + name
+            text = replace(text, prefix, "#[doc(hidden)]\npub " + prefix)
+            print(f"pub use safegcd::{name};", file=exports)
+    module.write_text(text)
+    (tmp / "src").mkdir()
+    shutil.copy("verify/wide.rs", tmp / "src/lib.rs")
+
+
+def traces(tmp, root):
+    modules = package(tmp, root, """[[example]]
+name = "trace"
+path = "trace.rs"
+""")
     instrument(modules / "mul.rs", "montgomery_multiply_inner",
                "Word, &[Limb], WideWord", "i += 1;", "observe(u, out, meta_carry);")
     instrument(modules / "reduction.rs", "montgomery_retrieve_inner",
@@ -88,24 +126,7 @@ def traces(tmp, root):
                "u32, i64, Matrix, [(bool, Uint<LIMBS>); 4]", "steps -= batch;",
                "observe(batch, delta, t, [f,g,d,e].map(|v| (v.sign.to_bool(), v.magnitude)));")
 
-    manifest = Path("Cargo.toml").read_text()
-    manifest += """
-[patch.crates-io]
-crypto-bigint = { path = "backend" }
-
-[[example]]
-name = "trace"
-path = "trace.rs"
-"""
-    (tmp / "Cargo.toml").write_text(manifest)
-    # A path dependency has no registry source or checksum. Preserve the
-    # exact version and dependency graph, and run with --frozen.
-    lock = Path("Cargo.lock").read_text()
-    start = lock.index('source = ', lock.index('name = "crypto-bigint"'))
-    end = lock.index("dependencies = ", start)
-    (tmp / "Cargo.lock").write_text(lock[:start] + lock[end:])
-    for name in ("src", "benches"):
-        shutil.copytree(name, tmp / name)
+    shutil.copytree("src", tmp / "src")
     for name in ("README.md", "verify/trace.rs"):
         shutil.copy(name, tmp)
 
@@ -114,7 +135,9 @@ if __name__ == "__main__":
     root, sources = backend()
     if sys.argv[1] == "kani":
         kani(Path(sys.argv[2]), sources)
+    elif sys.argv[1] == "wide":
+        wide(Path(sys.argv[2]), root)
     elif sys.argv[1] == "traces":
         traces(Path(sys.argv[2]), root)
     else:
-        sys.exit("usage: backend.py (kani|traces) TEMP_DIR")
+        sys.exit("usage: backend.py (kani|wide|traces) TEMP_DIR")

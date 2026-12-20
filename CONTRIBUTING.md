@@ -121,8 +121,10 @@ the digests.
 
 Use `scripts/check-scalars.sh` to supply the extracted helpers to Kani.
 It checks the default backend, then uses `cfg(miri)` to select portable Rust
-for operations that would otherwise reach inline assembly. Kani runs both
-passes. The second pass is a functional check of that configuration.
+for operations that would otherwise reach inline assembly. The second pass
+is a functional check of that configuration. A third pass exposes the
+two private SafeGCD wide helpers to Kani in a temporary package, with
+their original bodies and the default backend.
 The [proof map](lean/README.md) describes the assumptions and the separate
 checks on native implementations.
 

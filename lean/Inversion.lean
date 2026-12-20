@@ -63,15 +63,18 @@ def clear (n mi p z : Int) := (z - z*mi % p * n) / p
 def adjust (n mi p z : Int) :=
   if z < 0 then -clear n mi p (-z) else clear n mi p z
 
+theorem clear_dvd {n mi p : Int} (z : Int) (inv : mi*n % p = 1) :
+    p ∣ (z - z*mi % p * n) := by
+  have unit := Int.emod_add_mul_ediv (mi*n) p
+  rw [inv] at unit
+  have split := Int.emod_add_mul_ediv (z*mi) p
+  exact ⟨z*mi/p*n - z*(mi*n/p), by grind⟩
+
 theorem clear_ok {n mi p z : Int} (hn : 0 < n) (hp : 0 < p)
     (inv : mi*n % p = 1) (hz : 0 ≤ z) (small : z < p*n) :
     (∃ c, p * clear n mi p z = z + c*n) ∧
     -n < clear n mi p z ∧ clear n mi p z < n := by
-  have unit := Int.emod_add_mul_ediv (mi*n) p
-  rw [inv] at unit
-  have split := Int.emod_add_mul_ediv (z*mi) p
-  have exactDiv : p ∣ (z - z*mi % p * n) := by
-    exact ⟨z*mi/p*n - z*(mi*n/p), by grind⟩
+  have exactDiv := clear_dvd z inv
   have eq := Int.mul_ediv_cancel' exactDiv
   unfold clear
   have lt := Int.mul_lt_mul_of_pos_right (Int.emod_lt_of_pos (z*mi) hp) hn

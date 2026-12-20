@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/p521-arithmetic.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export LEAN_PATH="$tmp"
-for module in Invariants Scalar Montgomery Inversion Jump; do
+for module in Invariants Scalar Montgomery Inversion Jump Wide; do
     lean -DwarningAsError=true --root=lean -o "$tmp/$module.olean" "lean/$module.lean"
 done
 lean -DwarningAsError=true --run lean/Trace.lean > "$tmp/expected"

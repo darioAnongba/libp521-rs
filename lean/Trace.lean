@@ -1,4 +1,4 @@
-import Jump
+import Wide
 
 /- The only trace inputs are synthetic, canonical raw residues.
    Output uses unsigned little-endian words and a separate sign bit. -/
@@ -38,7 +38,7 @@ private def inversionTrace (x : Nat) : IO Unit := do
   for k in List.replicate (steps/62) 62 ++ [steps%62] do
     let a := jump {s with d := 1, e := 0} k
     let b := jump {s with d := 0, e := 1} k
-    s := batch order unitInv k s
+    s := Wide.execute s a b k
     let matrix := s!"{a.d} {b.d} {a.e} {b.e}"
     let state := s!"{signed s.f} {signed s.g} {signed s.d} {signed s.e}"
     IO.println s!"batch {k} {s.delta} {matrix} {state}"

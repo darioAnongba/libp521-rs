@@ -22,3 +22,14 @@ echo "Checking native scalar arithmetic, SafeGCD steps and generator recoding"
 check_scalars scalar_proofs::
 echo "Checking portable scalar parsing, byte order, equality, key validation and selection"
 RUSTFLAGS=--cfg=miri check_scalars scalar_proofs::portable::
+
+echo "Checking SafeGCD wide helpers inside the locked backend"
+mkdir "$tmp/wide"
+python3 verify/backend.py wide "$tmp/wide"
+(
+    cd "$tmp/wide"
+    cp Cargo.lock Cargo.lock.before
+    CARGO_NET_OFFLINE=true cargo kani --tests --lib --default-unwind 12 --jobs 2 \
+        --output-format terse
+    cmp Cargo.lock.before Cargo.lock
+)
