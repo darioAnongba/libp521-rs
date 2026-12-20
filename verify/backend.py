@@ -97,6 +97,54 @@ crypto-bigint = { path = "backend" }
     return modules
 
 
+def wide_helpers(text):
+    # Split the private functions only at multiplication boundaries.
+    # The Kani harnesses check widening_mul separately. Keep the complete
+    # sign, subtraction, borrow and selection code inside crypto-bigint.
+    def section(first, last):
+        if text.count(first) != 1 or text.count(last) != 1:
+            sys.exit(f"Ambiguous SafeGCD section {first} .. {last}")
+        return text[text.index(first):text.index(last) + len(last)]
+
+    combine = section("let odd_neg =", "(x, x_hi, sign)")
+    factor = section("let mut mf =", "Uint::<S>::BITS - shift));")
+    difference = section("(x, borrow) = x.borrowing_sub(&xa,", "x_sign = x_sign.xor(swap);")
+    return """
+#[doc(hidden)]
+pub mod verified {
+    use super::*;
+    type U = Uint<9>;
+    type H = Uint<1>;
+
+    pub fn combine((mut x, mut x_hi): (U, H), x_neg: Choice,
+                   (mut y, mut y_hi): (U, H), y_neg: Choice) -> (U, H, Choice) {
+        """ + combine + """
+    }
+
+    pub fn factor(x: U, mi: H, shift: u32) -> H {
+        const S: usize = 1;
+        """ + factor + """
+        mf
+    }
+
+    pub fn difference((mut x, mut x_hi): (U, H), mut x_sign: Choice,
+                      (xa, xa_hi): (U, H)) -> (U, H, Choice) {
+        let mut borrow;
+        """ + difference + """
+        (x, x_hi, x_sign)
+    }
+
+    pub fn reduce(x: U, carry: Limb, m: U) -> (U, Limb) {
+        x.try_sub_with_carry(carry, &m)
+    }
+
+    pub fn normalize(x: U, sign: Choice, f_sign: Choice, m: U) -> U {
+        SignedInt::from_uint_sign(x, sign).norm(f_sign, &m)
+    }
+}
+"""
+
+
 def wide(tmp, root):
     # Keep both helpers inside crypto-bigint so they use private Uint
     # fields and bitlen conversions without substituting any code.
@@ -108,7 +156,8 @@ def wide(tmp, root):
             prefix = "const fn " + name
             text = replace(text, prefix, "#[doc(hidden)]\npub " + prefix)
             print(f"pub use safegcd::{name};", file=exports)
-    module.write_text(text)
+        print("pub use safegcd::verified;", file=exports)
+    module.write_text(text + wide_helpers(text))
     (tmp / "src").mkdir()
     shutil.copy("verify/wide.rs", tmp / "src/lib.rs")
 

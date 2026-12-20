@@ -212,3 +212,27 @@ fn inverses_are_canonical_and_adjusted() {
         assert_ne!(wide_mod(x, y.add_mod(&Uint::ONE, n)), r2);
     }
 }
+
+// Negating a nonzero residue changes the required sign of its inverse.
+// Exercise the borrow across each of the eight internal word boundaries.
+#[test]
+fn inverse_sign_at_word_boundaries() {
+    let n = NistP521::ORDER.as_nz_ref();
+    let r2 = Uint::from_words(vector("r2"));
+    for i in 1..=8 {
+        let bit = Uint::<9>::ONE.shl_vartime(64 * i);
+        for x in [
+            bit.wrapping_sub(&Uint::ONE),
+            bit,
+            bit.wrapping_add(&Uint::ONE),
+        ] {
+            let a = from_raw(x.to_words());
+            let y = a.invert().unwrap();
+            let opposite = (-a).invert().unwrap();
+            assert_eq!(opposite, -y);
+            assert_eq!(wide_mod(x, Uint::from_words(raw(y))), r2);
+            assert_ne!(wide_mod(x, Uint::from_words(raw(opposite))), r2);
+            assert_eq!(raw(-a), n.as_ref().wrapping_sub(&x).to_words());
+        }
+    }
+}
