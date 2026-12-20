@@ -94,6 +94,14 @@ For nonzero inputs it keeps the inverse private through multiplication by
 the original unmarked input and comparison with one. This covers scalar
 inversion only. Coordinate field inversion uses a different modulus.
 
+The wide arithmetic checks feed a marked word directly to the
+nine-by-one multiplication at the two batch widths. Both the low
+product and the high carry must still affect their comparisons. A
+separate subtraction sends a borrow through all nine low words into
+the high word. Both possible borrow outcomes are checked. Only the
+final equality bits are released. These checks use the original
+backend without the callbacks or substitutions used for verification.
+
 For fixed-base multiplication, the driver marks a single byte and exercises
 all signed radix-16 digits near each end of the scalar, a carry chain into
 the top byte, zero and bit 520. The result must retain marks through the

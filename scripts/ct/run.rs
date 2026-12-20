@@ -124,6 +124,34 @@ fn montgomery_products() {
     }
 }
 
+// Exercise the 9 × 1 and 9 + 1 word operations without a preceding
+// scalar conversion. Only the final equality predicates are released.
+fn wide_words() {
+    use primefield::bigint::{Limb, Uint};
+    type U = Uint<9>;
+    type H = Uint<1>;
+
+    // For R = 2^576, (R - 1)c has halves R - c and c - 1.
+    for c in [1u64, (1 << 26) - 1, (1 << 62) - 1, 1 << 62] {
+        let secret = u64::from_le_bytes(private(c.to_le_bytes()));
+        let (lo, hi) = U::MAX.widening_mul(&H::from_u64(secret));
+        let expected = U::ZERO.wrapping_sub(&U::from_u64(c));
+        check_match(&lo.to_words()[..], &expected.to_words()[..]);
+        check_match(&hi.to_words()[..], &[c - 1][..]);
+    }
+
+    // A borrow from word zero passes through the nine-word boundary.
+    for low in [0u64, 1] {
+        let secret = u64::from_le_bytes(private(low.to_le_bytes()));
+        let (lo, borrow) = U::from_u64(secret).borrowing_sub(&U::ONE, Limb::ZERO);
+        let (hi, borrow) = H::ZERO.borrowing_sub(&H::ZERO, borrow);
+        let expected = low.wrapping_sub(1);
+        check_match(&lo.to_words()[..], &[expected; 9][..]);
+        check_match(&hi.to_words()[..], &[expected][..]);
+        check_match(&borrow.0, &expected);
+    }
+}
+
 fn montgomery_inverses() {
     for x in arithmetic_cases() {
         for i in 0..9 {
@@ -204,6 +232,7 @@ fn main() {
     native_selection();
     montgomery_conversion();
     montgomery_products();
+    wide_words();
     montgomery_inverses();
     generator_windows();
     v4::run();
