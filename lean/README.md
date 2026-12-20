@@ -11,6 +11,7 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 
 | Model | Proven statement | Scope |
 | --- | --- | --- |
+| [Envelope](Envelope.lean) | Typed private and public imports agree with each pinned `readNode` filtered by kind. The two kinds are disjoint. The chain code cannot change acceptance. | Assumes Rust scalar and point parsing match the Lean predicates. Chain changes can change descendants. |
 | [Wire](Wire.lean) | Header acceptance, parity reconstruction, compact header round trip and agreement with upstream point packing | Given canonical coordinates |
 | [Wire](Wire.lean) | Incremental framing agrees with each draft. The pinned SHAKE squeeze loop returns the requested number of bytes | No cryptographic property of SHAKE is assumed or derived |
 | [Wire](Wire.lean) | Full reduction (v4/v5) and masked reduction with one subtraction (v6) agree with the reference integer maps. An HD split preserves all 64 chain bytes | The output-width hypothesis for a generic XOF is proved for the pinned Lean SHAKE model |
@@ -27,10 +28,14 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 
 ## Rust implementation checks
 
-[Six Kani harnesses](../verify/wire.rs) import [the crate's byte routines](../src/wire.rs)
+[Eight Kani harnesses](../verify/wire.rs) import [the crate's byte routines](../src/wire.rs)
 directly. They check both directions of packed and compressed SEC1 header
-conversion, envelope header acceptance, rejection under any other version and depth overflow, and both
-directions of compact signature packing over symbolic fixed-size arrays.
+conversion, envelope header acceptance, rejection under any other version,
+depth overflow and both directions of compact signature packing over
+symbolic fixed-size arrays. Two harnesses exercise the full 146-byte
+envelope. Decoding selects exactly the same metadata as the header parser
+and preserves the chain and key bytes. Encoding replaces every byte of
+an arbitrary destination and round trips valid metadata with any payload.
 These checks stop before curve membership and scalar arithmetic.
 
 [Ten scalar harnesses](../verify/scalar.rs) run separately with

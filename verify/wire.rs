@@ -2,6 +2,7 @@
 // membership checks are outside this harness.
 #[path = "../src/wire.rs"]
 mod wire;
+use std::convert::TryInto;
 
 #[kani::proof]
 fn packed_sec_roundtrip() {
@@ -89,4 +90,56 @@ fn compact_has_one_encoding() {
     if let Some(sig) = restored {
         assert_eq!(wire::pack(&sig), raw);
     }
+}
+
+// Both payloads are arbitrary. Key validity is checked separately in Node.
+#[kani::proof]
+fn envelope_decode_is_exact() {
+    let bytes: [u8; 146] = kani::any();
+    let public = kani::any();
+    let version = kani::any();
+    let fields = wire::Envelope::decode(&bytes, public, version);
+    let header = wire::Origin::decode(bytes[..16].try_into().unwrap(), public, version);
+    assert_eq!(fields.as_ref().map(|f| f.origin), header);
+    if let Some(fields) = fields {
+        assert_eq!(fields.chain, &bytes[16..80]);
+        assert_eq!(fields.key, &bytes[80..]);
+        let mut written = [0; 146];
+        fields.write(&mut written, public, version);
+        assert_eq!(written, bytes);
+        kani::cover!(public);
+        kani::cover!(!public);
+    }
+}
+
+// Overwriting an existing buffer must replace every byte, including both
+// ends of the chain/key boundary. Metadata and key kind are independent
+// of the payload, even for an arbitrary non-root parent fingerprint.
+#[kani::proof]
+fn envelope_write_is_exact() {
+    let origin = wire::Origin {
+        depth: kani::any(),
+        parent: kani::any(),
+        index: kani::any(),
+    };
+    kani::assume(origin.depth != 0 || (origin.parent == [0; 4] && origin.index == 0));
+    let public = kani::any();
+    let version = kani::any();
+    let chain: [u8; 64] = kani::any();
+    let key: [u8; 66] = kani::any();
+    let mut raw: [u8; 146] = kani::any();
+    wire::Envelope {
+        origin,
+        chain: &chain,
+        key: &key,
+    }
+    .write(&mut raw, public, version);
+    assert_eq!(raw[..16], origin.encode(public, version));
+    let view = wire::Envelope::decode(&raw, public, version).unwrap();
+    assert_eq!(view.origin, origin);
+    assert_eq!(*view.chain, chain);
+    assert_eq!(*view.key, key);
+    assert!(wire::Envelope::decode(&raw, !public, version).is_none());
+    kani::cover!(origin.depth == 0);
+    kani::cover!(origin.depth == u8::MAX);
 }

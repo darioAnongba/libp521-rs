@@ -86,3 +86,27 @@ fn reject_bad_metadata_and_overflow() {
     secret[80..].fill(0);
     assert!(matches!(Node::from_private(&secret), Err(Error::Scalar)));
 }
+
+#[test]
+fn envelope_chain_and_key_are_independent() {
+    let root = Node::master(&[9; 32]).unwrap().child(HARDENED).unwrap();
+    let original = root.to_private();
+    let mut changed = original.clone();
+    changed[16..80].fill(0xff);
+    let other = Node::from_private(&changed).unwrap();
+    assert_eq!(*other.to_private(), *changed);
+    let public = other.neuter().to_public();
+    let expected = root.neuter().to_public();
+    assert_eq!(public[..16], expected[..16]);
+    assert_eq!(public[16..80], [0xff; 64]);
+    assert_eq!(public[80..], expected[80..]);
+    assert_ne!(
+        root.child(0).unwrap().neuter().to_public(),
+        other.child(0).unwrap().neuter().to_public()
+    );
+    // A valid chain code cannot make a non-canonical secret scalar valid.
+    changed[80] = 2;
+    assert!(matches!(Node::from_private(&changed), Err(Error::Scalar)));
+    changed[6] = 1;
+    assert!(matches!(Node::from_private(&changed), Err(Error::Envelope)));
+}

@@ -2,7 +2,7 @@
 use super::{
     Error, PublicKey, Result, Scalar, SigningKey, VERSION,
     transcript::{expand, reduce},
-    wire::Origin,
+    wire::{Envelope, Origin},
 };
 use zeroize::Zeroizing;
 
@@ -125,20 +125,24 @@ impl<K> Node<K> {
     }
 
     fn parse(bytes: &[u8; 146], public: bool, parse: fn(&[u8; 66]) -> Result<K>) -> Result<Self> {
-        let origin = Origin::decode(bytes[..16].try_into().unwrap(), public, VERSION)
-            .ok_or(Error::Envelope)?;
-        let chain = bytes[16..80].try_into().unwrap();
-        let key = parse(bytes[80..].try_into().unwrap())?;
+        let fields = Envelope::decode(bytes, public, VERSION).ok_or(Error::Envelope)?;
+        let key = parse(fields.key)?;
         Ok(Self {
-            inner: Extended { chain, key },
-            origin,
+            inner: Extended {
+                key,
+                chain: *fields.chain,
+            },
+            origin: fields.origin,
         })
     }
 
     fn write(&self, out: &mut [u8; 146], public: bool, key: &[u8; 66]) {
-        out[..16].copy_from_slice(&self.origin.encode(public, VERSION));
-        out[16..80].copy_from_slice(&self.inner.chain);
-        out[80..].copy_from_slice(key);
+        Envelope {
+            origin: self.origin,
+            chain: &self.inner.chain,
+            key,
+        }
+        .write(out, public, VERSION);
     }
 }
 

@@ -69,6 +69,30 @@ impl Origin {
     }
 }
 
+// Borrow both payloads so the same framing code serves private and public
+// nodes without staging another plaintext key. The caller validates the key.
+pub(crate) struct Envelope<'a> {
+    pub origin: Origin,
+    pub chain: &'a [u8; 64],
+    pub key: &'a [u8; 66],
+}
+
+impl<'a> Envelope<'a> {
+    pub fn decode(raw: &'a [u8; 146], public: bool, version: u8) -> Option<Self> {
+        Some(Self {
+            origin: Origin::decode(raw[..16].try_into().unwrap(), public, version)?,
+            chain: raw[16..80].try_into().unwrap(),
+            key: raw[80..].try_into().unwrap(),
+        })
+    }
+
+    pub fn write(&self, out: &mut [u8; 146], public: bool, version: u8) {
+        out[..16].copy_from_slice(&self.origin.encode(public, version));
+        out[16..80].copy_from_slice(self.chain);
+        out[80..].copy_from_slice(self.key);
+    }
+}
+
 // Only for an already canonical point and scalar. The response high bit
 // can still be secret during self-verification. Never branch on it.
 pub(crate) fn pack(sig: &[u8; 132]) -> [u8; 131] {

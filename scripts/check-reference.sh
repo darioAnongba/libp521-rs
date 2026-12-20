@@ -20,6 +20,7 @@ lean -DwarningAsError=true --root=lean -o "$tmp/Invariants.olean" lean/Invariant
 lean -DwarningAsError=true --run lean/Scalar.lean > "$tmp/scalar"
 diff -u tests/vectors/scalar.txt "$tmp/scalar"
 lean -DwarningAsError=true --root=lean -o "$tmp/Wire.olean" --run lean/Wire.lean > "$tmp/wire"
+lean -DwarningAsError=true lean/Envelope.lean
 lean -DwarningAsError=true lean/Nonces.lean
 if [ "$draft" != v4 ]; then
     lean -DwarningAsError=true lean/Final.lean
