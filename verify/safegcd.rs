@@ -1,10 +1,7 @@
 // Compile the private helpers verbatim from the locked crate. The source
-// fingerprint in check-scalars.sh forces review when the algorithm changes.
+// fingerprint in backend.py forces review when the algorithm changes.
 use primefield::bigint::{Choice, Uint};
-include!(env!(
-    "P521_SAFEGCD",
-    "run scripts/check-scalars.sh to locate the locked backend"
-));
+include!(concat!(env!("P521_BACKEND"), "/safegcd.rs"));
 
 #[kani::proof]
 fn schedule() {

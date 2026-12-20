@@ -37,6 +37,12 @@ def mulLimb (a u b m z c : Nat) : Nat × Nat :=
   let lo := p % B + q % B
   (lo % B, p / B + q / B + lo / B)
 
+-- verify/rows.rs supplies arbitrary products up to this limit. The two
+-- products from a real column always satisfy the harness assumptions.
+theorem product_limit (a b : Nat) (ha : a < B) (hb : b < B) :
+    a*b ≤ (B-1)*(B-1) :=
+  Nat.mul_le_mul (by omega) (by omega)
+
 theorem column (a b z u m c : Nat) (ha : a < B) (hb : b < B) (hz : z < B)
     (hu : u < B) (hm : m < B) (hc : c ≤ 2*B-2) :
     let p := a*b + z
@@ -46,13 +52,33 @@ theorem column (a b z u m c : Nat) (ha : a < B) (hb : b < B) (hz : z < B)
     p < B^2 ∧ q < B^2 ∧ lo < 2*B ∧ pair.2 ≤ 2*B-2 ∧
       pair.1 + B * pair.2 = p + q := by
   have limit : (B-1)*(B-1) = 2^128 - 2*B + 1 := by decide
-  have hp := Nat.mul_le_mul (show a ≤ B-1 by omega) (show b ≤ B-1 by omega)
-  have hq := Nat.mul_le_mul (show u ≤ B-1 by omega) (show m ≤ B-1 by omega)
+  have hp := product_limit a b ha hb
+  have hq := product_limit u m hu hm
   rw [limit] at hp hq
   dsimp only [mulLimb]
   rw [show B^2 = 2^128 by decide]
   unfold B at *
   omega
+
+-- Model u128::overflowing_add. Kani compares the in-place stores to
+-- this separate sum, including the bit above the high half.
+def sum129 (p q : Nat) : Nat × Nat :=
+  let sum := (p+q) % (B^2)
+  let overflow := if p+q < B^2 then 0 else 1
+  (sum % B, sum / B + overflow * B)
+
+theorem sum129_eq (p q : Nat) (hp : p < B^2) (hq : q < B^2) :
+    sum129 p q = ((p % B + q % B) % B, p/B + q/B + (p % B + q % B)/B) := by
+  unfold sum129
+  rw [show B^2 = 2^128 by decide] at hp hq ⊢
+  unfold B at *
+  split <;> apply Prod.ext <;> dsimp only <;> omega
+
+theorem checked_column (a b z u m c : Nat) (ha : a < B) (hb : b < B) (hz : z < B)
+    (hu : u < B) (hm : m < B) (hc : c ≤ 2*B-2) :
+    sum129 (a*b+z) (u*m+c) = mulLimb a u b m z c := by
+  have bounds := column a b z u m c ha hb hz hu hm hc
+  exact sum129_eq _ _ bounds.1 bounds.2.1
 
 -- Reassemble a row from least to most significant. Include the last
 -- carry so the equation also accounts for overflow above the array.
@@ -289,6 +315,30 @@ theorem mul_rows (x y : Nat) (hy : y < order) : scan B mulRow 9 x y 0 = result x
   dsimp only [mulRow, factor]
   rw [← low_word, row_step z a y (by omega) ha (by omega),
     Nat.mod_eq_of_lt (fits_nine z a y hz ha hy)]
+
+-- Interpret the Kani row check as a full scan. Dividing by B
+-- discards column zero, and the remaining nine words include the
+-- last carry. The accumulator bound excludes an incoming meta-carry.
+def checkedRow (z a y : Nat) :=
+  let u := factor (z % B + a*(y % B))
+  row B (fun b m t c => sum129 (a*b+t) (u*m+c)) 9 y order z 0 / B % radix
+
+theorem checked_rows (x y : Nat) (hy : y < order) :
+    scan B checkedRow 9 x y 0 = result x y := by
+  apply scan_eq B checkedRow step y (order+y) (by decide) _
+    (fun z a hz ha => step_bound z a _ hz ha) _ _ _ (Nat.add_pos_left (by decide) _)
+  intro z a hz ha
+  let u := factor (z+a*y)
+  have hu : u < B := Nat.mod_lt _ (by decide)
+  have h := two_orders_lt
+  have eq := row_exact B (fun b m t c => sum129 (a*b+t) (u*m+c)) a u (2*B-2) (by decide)
+    (fun b m t c hb hm ht hc => by
+      rw [checked_column a b t u m c ha hb ht hu hm hc]
+      exact (column a b t u m c ha hb ht hu hm hc).2.2.2)
+    9 y order z 0 (by rw [radix_eq]; omega) (by decide) (by rw [radix_eq]; omega) (by decide)
+  dsimp only [checkedRow, factor]
+  rw [← low_word, eq, Nat.add_zero, Nat.add_comm (a*y)]
+  exact Nat.mod_eq_of_lt (fits_nine z a y hz ha hy)
 
 -- The special widening-square path applies only to four limbs. With
 -- nine limbs RustCrypto passes the same operand twice to the product.

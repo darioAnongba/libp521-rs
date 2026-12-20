@@ -105,6 +105,8 @@ See the [compatibility review](REVIEW.md) for scope and assumptions.
   and [scalar inversion](lean/README.md#scalar-inversion).
   Kani checks [wire conversions](verify/wire.rs) and [scalar operations](verify/scalar.rs)
   in Rust, including the locked RustCrypto backend on 64-bit targets.
+- [Arithmetic traces](lean/README.md#arithmetic-traces) compare each
+  Montgomery row and SafeGCD batch with Lean on synthetic inputs.
 - [Secret-flow checks](SECURITY.md#secret-dependent-control-flow) exercise
   an instrumented release build on Linux. Timing safety remains open.
 - [Benchmarks](BENCHMARKS.md) compare seven wallet operations on the same host.

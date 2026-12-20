@@ -43,7 +43,7 @@ and preserves the chain and key bytes. Encoding replaces every byte of
 an arbitrary destination and round trips valid metadata with any payload.
 These checks stop before curve membership and scalar arithmetic.
 
-[Eighteen scalar harnesses](../verify/scalar.rs) run separately with
+[Twenty scalar harnesses](../verify/scalar.rs) run separately with
 `scripts/check-scalars.sh`. They use the locked `p521`, `primefield` and
 `primeorder` crates.
 
@@ -52,6 +52,7 @@ These checks stop before curve membership and scalar arithmetic.
 | Default 64-bit backend | All pairs of canonical Montgomery residues | Addition and subtraction return the unique canonical result. Doubling and negation satisfy the same sum relation. Coverage checks reach both zero inputs and modular wraparound. |
 | Default 64-bit backend | All canonical Montgomery residues | Multiplication by zero in either operand position returns nine zero words. |
 | Default 64-bit backend | Any nine-word integer below twice the order | Adding zero modulo the order exercises the same final subtraction as import with a zero high carry. The result is canonical and differs from the input by zero or one order. |
+| [Montgomery rows](../verify/rows.rs) | Arbitrary accumulator words and bounded products | Each extracted nine-column loop computes the cancellation factor and stores the shifted result in place. The multiplication check includes the high carry. |
 | Default 64-bit backend | Four arbitrary 64-bit words | The retrieval loop's `Limb::carrying_mul_add` returns the exact low and high halves of the product plus both addends. |
 | Default 64-bit backend | Any 66-byte draw and any 32-byte challenge | The v6 mask retains exactly the low 521 bits. The short challenge has a 34-byte zero prefix and an unchanged suffix before reduction. |
 | Default 64-bit backend | Independent 66-byte secret and mask arrays | The shared in-place nonce mask uses the corresponding bit of each input at every position. No scalar mask is applied to this string. |
@@ -95,7 +96,21 @@ that for any two canonical residues the result is canonical after at most
 one subtraction. Squaring +1 skips the subtraction and squaring −1 takes
 it. Native tests compare both operand orders and squares to a separate
 1152-bit product and integer remainder, using the radix inverse from Lean.
-The Kani product check covers the zero factor only.
+Kani checks the complete product for the zero factor and a single
+in-place row for general inputs under the abstraction below.
+
+[The row harnesses](../verify/rows.rs) keep the locked column loops and
+their writes to overlapping array positions. They supply each 64 × 64
+product independently in `[0, (2^64 − 1)²]`. This includes all actual
+products. Lean's `product_limit` proves the bound. For multiplication,
+Kani compares the split carries to a 129-bit sum and starts with zero
+high carry, as required by `fits_nine`. Lean's `checked_column` and
+`checked_rows` connect that sum to the full nine-round recurrence.
+For retrieval, a separate harness checks the actual multiply-add
+primitive. The row check supplies its product and keeps both addends
+and the in-place word order. Neither row check establishes that the
+caller supplied the right products. The trace check exercises those
+call sites with the real multipliers.
 
 Kani cannot interpret the inline assembly in `cmov` on x86-64 and AArch64.
 The second pass uses `cfg(miri)` to select its portable implementation.
@@ -136,6 +151,23 @@ the adjusted product by wide division, including deliberately altered
 results. Correspondence of the full Rust loops, including signed wide
 arithmetic, remains open.
 These checks make no timing claim.
+
+### Arithmetic traces
+
+Run [the trace check](../scripts/check-arithmetic.sh) independently of
+the draft checkouts. [Lean](Trace.lean) generates both inputs and expected
+states. Only the input lines reach the [Rust driver](../verify/trace.rs).
+[The extractor](../verify/backend.py) adds callbacks to copies of the
+three private loops in a temporary package. It leaves the original
+functions intact. The driver also checks the final results against the
+ordinary public scalar operations.
+
+Each of 22 cases compares the cancellation factor and nine output words
+after every import, multiply, square and retrieval row. Product rows also
+include the high carry. Each of the 22 inversion batches compares the
+width, delta, four matrix entries and the signed values of `f, g, d, e`.
+Zero has a single representation in the comparison. These are finite
+execution checks. The instrumented copy is never used for timing checks.
 
 ### Protocol coverage
 

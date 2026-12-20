@@ -110,15 +110,17 @@ scripts/check-wire.sh
 scripts/check-scalars.sh
 ```
 
-The scalar checks require a 64-bit machine and Python 3. Run them via
-`scripts/check-scalars.sh` so Kani can compile the private SafeGCD helpers
-from Cargo's locked source. The script checks the source digest before
-extracting the functions into a temporary file. When upgrading
-`crypto-bigint`, review the algorithm against [the models](lean/README.md)
-before updating that digest.
+The scalar and arithmetic trace checks require a 64-bit machine and
+Python 3. Run `scripts/check-arithmetic.sh` with Lean and stable Rust to
+compare intermediate states. It uses a temporary copy of the locked
+dependency and changes only the temporary package's source mapping.
+[The extractor](verify/backend.py) checks the digests of the three private
+source files before preparing either check. When upgrading `crypto-bigint`,
+review those files against [the models](lean/README.md) before updating
+the digests.
 
-The script first checks the
-default arithmetic backend, then uses `cfg(miri)` to select portable Rust
+Use `scripts/check-scalars.sh` to supply the extracted helpers to Kani.
+It checks the default backend, then uses `cfg(miri)` to select portable Rust
 for operations that would otherwise reach inline assembly. Kani runs both
 passes. The second pass is a functional check of that configuration.
 The [proof map](lean/README.md) describes the assumptions and the separate

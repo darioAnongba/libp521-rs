@@ -300,3 +300,6 @@ mod portable {
 
 #[path = "safegcd.rs"]
 mod safegcd;
+
+#[path = "rows.rs"]
+mod rows;
