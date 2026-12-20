@@ -50,6 +50,13 @@ marks. In a compact header only bit 1 must stay marked through the
 self-check. Every other header bit and the public point must be defined.
 It exercises auxiliary randomness, adaptor secrets and MuSig2 entropy
 with unmarked signing keys so a marked key cannot mask a missing annotation.
+For private HD envelopes the driver marks the 64-byte chain code and
+66-byte scalar independently, together and neither. It checks the shadow
+of the header, chain and key after import, private and public export, and
+normal and hardened derivation. With just the scalar marked, only the
+hardened chain code should carry marks after the parent point is released.
+The driver also exercises wrong-kind and zero-scalar rejection.
+
 These checks measure whether the test tracks the inputs. They do not
 establish how much entropy an output contains.
 

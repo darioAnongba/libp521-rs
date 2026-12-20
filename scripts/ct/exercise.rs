@@ -42,9 +42,50 @@ fn isolated_sources() {
     }
 }
 
+// Isolate the two secret inputs to the HD importer. The normal child tweak
+// uses the chain and parent point. Hardened derivation uses the scalar.
+fn envelope_sources() {
+    let root = Node::master(&[8; 32]).unwrap();
+    for (chain, key) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut input = root.to_private();
+        if chain {
+            ct_probe::secret::<64>((&mut input[16..80]).try_into().unwrap());
+        }
+        if key {
+            ct_probe::secret::<66>((&mut input[80..]).try_into().unwrap());
+        }
+        assert!(Node::from_public(&input).is_err());
+        let node = Node::from_private(&input).unwrap();
+        let exported = ct_probe::marked(&*node.to_private());
+        assert_eq!(exported[..16], [0; 16]);
+        let mask = if chain { 255 } else { 0 };
+        assert_eq!(exported[16..80], [mask; 64]);
+        assert!(exported[81..].iter().all(|&v| (v != 0) == key));
+
+        let public = ct_probe::marked(&node.neuter().to_public());
+        assert_eq!(public[..16], [0; 16]);
+        assert_eq!(public[16..80], [mask; 64]);
+        assert_eq!(public[80..], [0; 66]);
+
+        for index in [7, HARDENED + 7] {
+            let child = node.child(index).unwrap();
+            let marks = ct_probe::marked(&*child.to_private());
+            assert_eq!(marks[..16], [0; 16]);
+            let chain_marked = chain || (key && index >= HARDENED);
+            assert!(marks[16..80].iter().all(|&v| (v != 0) == chain_marked));
+            assert!(marks[81..].iter().all(|&v| (v != 0) == (chain || key)));
+        }
+    }
+    let mut bad = root.to_private();
+    bad[80..].fill(0);
+    ct_probe::secret::<66>((&mut bad[80..]).try_into().unwrap());
+    assert!(Node::from_private(&bad).is_err());
+}
+
 pub(super) fn run() {
     check_scalar(&SigningKey::generate().unwrap().to_bytes());
     isolated_sources();
+    envelope_sources();
     let last: [u8; 66] = (-Scalar::ONE).to_bytes().into();
     check_scalar(&SigningKey::from_bytes(&private(last)).unwrap().to_bytes());
     let mut order = last;
