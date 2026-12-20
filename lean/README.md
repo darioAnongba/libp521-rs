@@ -23,6 +23,8 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Generator](Generator.lean) | The signed byte mask selects the right multiple for every digit from −8 to 8. The selected digits recombine to the input integer. The modeled P-521 scan visits the same 1,064 table entries in the same order for every input | Assumes correct table construction, group operations and constant-time conditional selection |
 | [Scalar](Scalar.lean) | The nine-word Montgomery representation is reversible modulo the draft order. The integer sum check implies modular addition and subtraction after decoding | Models the harness's comparison and carry logic. Assumes the Rust word representation corresponds to the model |
 | [Montgomery](Montgomery.lean) | Products and squares decode to the corresponding operations modulo the order. Both conversions agree with `Scalar.encode` and `Scalar.decode`. Both round trips are exact for inputs below the order. | Models nine 64-bit words and the split products, carries and shifts in `crypto-bigint` 0.7.12. Assumes the Rust loops implement the modeled steps. |
+| [Inversion](Inversion.lean) | Zero rejects. Every successful inversion returns a canonical residue whose Montgomery product with the input is one. A converged coprime nonzero input succeeds. | Full signed integers. Convergence within the step budget is an open assumption for completeness. |
+| [Jump](Jump.lean) | Low-word decisions agree with the full integers for up to 62 steps. Matrix entries stay bounded and the shift of the remainder pair is exact. | Assumes the signed step preserves the low 63 bits after each shift. Kani checks that step separately. |
 | [Invariants](Invariants.lean) | Normal child, signing, partial response and summing checked shares | Assumes the stated group action laws |
 | [Invariants](Invariants.lean) | Tweak accumulation and one response correction | Assumes finite intermediate points and the verified sum equation |
 | [Invariants](Invariants.lean) | Valid rows satisfy the weighted batch equation | Completeness for arbitrary weights. No soundness bound |
@@ -40,7 +42,7 @@ and preserves the chain and key bytes. Encoding replaces every byte of
 an arbitrary destination and round trips valid metadata with any payload.
 These checks stop before curve membership and scalar arithmetic.
 
-[Sixteen scalar harnesses](../verify/scalar.rs) run separately with
+[Eighteen scalar harnesses](../verify/scalar.rs) run separately with
 `scripts/check-scalars.sh`. They use the locked `p521`, `primefield` and
 `primeorder` crates.
 
@@ -52,6 +54,7 @@ These checks stop before curve membership and scalar arithmetic.
 | Default 64-bit backend | Four arbitrary 64-bit words | The retrieval loop's `Limb::carrying_mul_add` returns the exact low and high halves of the product plus both addends. |
 | Default 64-bit backend | Any 66-byte draw and any 32-byte challenge | The v6 mask retains exactly the low 521 bits. The short challenge has a 34-byte zero prefix and an unchanged suffix before reduction. |
 | Default 64-bit backend | Independent 66-byte secret and mask arrays | The shared in-place nonce mask uses the corresponding bit of each input at every position. No scalar mask is applied to this string. |
+| [SafeGCD](../verify/safegcd.rs) | The actual storage width, plus symbolic signed words with odd `f`, bounded delta and matrix entries | The step budget, swap, signed delta, matrix update and low 63 bits of the shifted result agree with the model. Coverage reaches all three cases. |
 | Generator recoding | Any 66-byte representation | The locked `Radix16Decomposition` produces exactly the 132 signed digits and final carry specified by the recurrence in `Generator.accum`. |
 | Portable conditional moves | All 66-byte inputs | The response parser accepts exactly integers below the group order, including zero. This assertion concerns acceptance only. |
 | Portable conditional moves | Every nine-word integer below the order | With Montgomery import and retrieval replaced by identity functions, serialization and parsing preserve all 66 big-endian bytes, including padding. |
@@ -95,9 +98,32 @@ The Kani product check covers the zero factor only.
 
 Kani cannot interpret the inline assembly in `cmov` on x86-64 and AArch64.
 The second pass uses `cfg(miri)` to select its portable implementation.
-Only the byte-order harness replaces the two conversion functions. Matching
-the full Rust loops to Lean, native conditional moves,
-inversion, curve operations and timing remain open.
+Only the byte-order harness replaces the two conversion functions.
+
+### Scalar inversion
+
+The backend starts SafeGCD with remainders `(n, x)` and coefficients
+`(0, R² mod n)`, where `x` is the stored residue. Each batch preserves
+`d·x ≡ f·R²` and `e·x ≡ g·R²` modulo `n`. The model accounts for the
+deferred division by a power of two, the signed adjustment and the final
+sign of `f`. A successful result `y` satisfies `x·y mod n = R² mod n`.
+This proves partial correctness without a primality assumption.
+
+For 576 storage bits, the fixed schedule is 21 batches of 62 steps and
+one of 26. [Kani](../verify/safegcd.rs) compiles the private `jump_step`
+and `iterations` functions from the locked source. The symbolic step starts
+with matrix entries of magnitude at most `2^61` and absolute delta at most
+2,657. Entries at most double per step from the identity. Absolute delta
+increases by at most two per step from one. A shifted result may differ
+from exact division by a multiple of `2^63`. [Lean](Jump.lean) proves
+those differences cannot change a batch's matrix or final delta.
+
+[Native tests](../tests/scalar.rs) compare both final signs against
+[Lean-generated inverses](ScalarVectors.lean), reject zero and check
+the adjusted product by wide division, including deliberately altered
+results. Universal convergence within 1,328 steps and correspondence of
+the full Rust loops, including signed wide arithmetic, remain open.
+These checks make no timing claim.
 
 ### Protocol coverage
 

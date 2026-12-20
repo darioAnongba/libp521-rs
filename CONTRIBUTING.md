@@ -110,7 +110,14 @@ scripts/check-wire.sh
 scripts/check-scalars.sh
 ```
 
-The scalar checks require a 64-bit machine. The script first checks the
+The scalar checks require a 64-bit machine and Python 3. Run them via
+`scripts/check-scalars.sh` so Kani can compile the private SafeGCD helpers
+from Cargo's locked source. The script checks the source digest before
+extracting the functions into a temporary file. When upgrading
+`crypto-bigint`, review the algorithm against [the models](lean/README.md)
+before updating that digest.
+
+The script first checks the
 default arithmetic backend, then uses `cfg(miri)` to select portable Rust
 for operations that would otherwise reach inline assembly. Kani runs both
 passes. The second pass is a functional check of that configuration.

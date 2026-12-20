@@ -110,6 +110,26 @@ fn montgomery_products() {
     }
 }
 
+fn montgomery_inverses() {
+    let three = Scalar::ONE.double() + Scalar::ONE;
+    for x in [Scalar::ZERO, Scalar::ONE, -Scalar::ONE, three, -three] {
+        for i in 0..9 {
+            let inverse = marked_word(raw(x), i).invert();
+            let valid = inverse.is_some().unwrap_u8();
+            // Branch only on the unmarked synthetic input. A rejected
+            // inverse has no specified payload to compare.
+            if x == Scalar::ZERO {
+                assert_ne!(ct_probe::marked(&[valid]), [0]);
+                assert_eq!(ct_probe::public(valid), 0);
+            } else {
+                assert_eq!(ct_probe::public(valid), 1);
+                let y = inverse.unwrap_or(Scalar::ZERO);
+                check_match(&(x * y), &Scalar::ONE);
+            }
+        }
+    }
+}
+
 // Keep the fixed-base product private through comparison with a
 // variable-base product computed from the unmarked synthetic input.
 fn check_generator(mut bytes: [u8; 66], index: usize) {
@@ -171,6 +191,7 @@ fn main() {
     native_selection();
     montgomery_conversion();
     montgomery_products();
+    montgomery_inverses();
     generator_windows();
     v4::run();
     v5::run();

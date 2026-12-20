@@ -297,3 +297,6 @@ mod portable {
         assert!(same(raw(selected), if take_b { b } else { a }));
     }
 }
+
+#[path = "safegcd.rs"]
+mod safegcd;

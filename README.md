@@ -101,7 +101,8 @@ See the [compatibility review](REVIEW.md) for scope and assumptions.
 - [Rust and Go](tests/go.rs) derive the same keys and signatures in 33 cases per draft,
   then cosign over a local pipe with independent OS randomness.
 - [Lean](lean/README.md) checks selected protocol and arithmetic models,
-  including [Montgomery conversion](lean/README.md#montgomery-conversion).
+  including [Montgomery arithmetic](lean/README.md#montgomery-conversion)
+  and [scalar inversion](lean/README.md#scalar-inversion).
   Kani checks [wire conversions](verify/wire.rs) and [scalar operations](verify/scalar.rs)
   in Rust, including the locked RustCrypto backend on 64-bit targets.
 - [Secret-flow checks](SECURITY.md#secret-dependent-control-flow) exercise

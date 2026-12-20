@@ -85,6 +85,13 @@ both operand positions against tripling by addition and compare squaring
 to an unmarked product. Both signs of one exercise the two final correction
 outcomes. Each comparison must retain a mark until its result is released.
 
+The [inversion checks](lean/README.md#scalar-inversion) exercise the
+fixed-schedule scalar `invert` path on zero, ±1 and ±3. The driver marks
+one stored word per run. It requires a marked rejection bit for zero.
+For nonzero inputs it keeps the inverse private through multiplication by
+the original unmarked input and comparison with one. This covers scalar
+inversion only. Coordinate field inversion uses a different modulus.
+
 For fixed-base multiplication, the driver marks a single byte and exercises
 all signed radix-16 digits near each end of the scalar, a carry chain into
 the top byte, zero and bit 520. The result must retain marks through the
