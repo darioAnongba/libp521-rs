@@ -148,9 +148,7 @@ impl SigningKey {
     fn masked_secret(&self, aux: &[u8; 32]) -> Zeroizing<[u8; 66]> {
         let mut w = self.to_bytes();
         let mask = Zeroizing::new(expand::<66>("schnorr/aux", &[aux]));
-        for (byte, mask) in w.iter_mut().zip(mask.iter()) {
-            *byte ^= mask;
-        }
+        transcript::apply_aux_mask(&mut w, &mask);
         w
     }
 
@@ -161,5 +159,21 @@ impl SigningKey {
         let k = Zeroizing::new(draw("schnorr/nonce", &[&*w, &key.to_bytes(), msg]));
         let r = PublicKey::finite(generator_mul(&k))?;
         checked(key, msg, r, *k + challenge(r, key, msg) * self.secret())
+    }
+}
+
+#[test]
+fn auxiliary_mask_uses_the_full_framed_request() {
+    let key = SigningKey::from_bytes(&[1; 66]).unwrap();
+    let aux = [7; 32];
+    let input = key.masked_secret(&aux);
+    let mask = expand::<66>("schnorr/aux", &[&aux]);
+    let short = expand::<32>("schnorr/aux", &[&aux]);
+    assert_ne!(&mask[..32], &short);
+    assert_eq!(*input, std::array::from_fn(|i| 1 ^ mask[i]));
+    for i in [0, 31] {
+        let mut changed = aux;
+        changed[i] ^= 1;
+        assert_ne!(*input, *key.masked_secret(&changed));
     }
 }

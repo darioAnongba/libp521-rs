@@ -116,6 +116,22 @@ fn challenge_embedding() {
     }
 }
 
+// Both signing paths call the same byte routine. Quantify over all bytes,
+// including masks whose first byte is outside the scalar encoding.
+#[kani::proof]
+#[kani::unwind(68)]
+fn auxiliary_mask() {
+    let secret: [u8; 66] = kani::any();
+    let mask: [u8; 66] = kani::any();
+    let mut out = secret;
+    crate::v6::protocol::transcript::apply_aux_mask(&mut out, &mask);
+    for i in 0..66 {
+        assert_eq!(out[i], secret[i] ^ mask[i]);
+    }
+    kani::cover!(secret[0] < 2 && out[0] == 255);
+    kani::cover!(out[65] != secret[65]);
+}
+
 // cmov uses native inline assembly on x86-64 and AArch64. These harnesses
 // run separately with the dependency's portable cfg(miri) implementation.
 // They check functional results only. No assembly or latency claim.

@@ -51,13 +51,12 @@ theorem substituted (state : Secrets) (d : Nat) (msg : Bytes) (pairs : List Byte
   · simp [attempt, share, guard, bound]
 
 def adaptorDraw (d : Nat) (pk tp msg aux : Bytes) :=
-  let mask := Wire.transcript shake 66 "schnorr/aux" [aux]
-  let secret := (be 66 d).zipWith (· ^^^ ·) mask
+  let secret := Wire.nonceInput shake d aux
   Wire.scalarDraw shake "schnorr/adaptor/nonce" [secret,pk,tp,msg]
 
 theorem adaptor_exact (d : Nat) (pk tp msg aux : Bytes) :
     adaptorDraw d pk tp msg aux = adaptorNonce shake d pk tp msg aux := by
-  simp only [adaptorDraw, Wire.transcript_exact, Wire.hash_exact shake Wire.shake_width,
+  simp only [adaptorDraw, Wire.nonceInput, Wire.transcript_exact, Wire.hash_exact shake Wire.shake_width,
     adaptorNonce]
 
 end Nonces

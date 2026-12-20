@@ -232,9 +232,30 @@ theorem challenge_exact (s : Profile) (width : Width s) (parts : List Bytes) :
     exact (short_exact _ (width _ _)).2.2
   · exact hash_exact s width _ _
 
+-- Signing and adaptor signing XOR the entire 66-byte private encoding.
+-- A zip would silently truncate on a short mask, so prove its width before
+-- using the per-byte specification in the Rust harness.
+def nonceInput (s : Profile) (d : Nat) (aux : Bytes) : Bytes :=
+  (be 66 d).zipWith (· ^^^ ·) (transcript s 66 "schnorr/aux" [aux])
+
+theorem nonce_input_exact (s : Profile) (width : Width s) (d : Nat) (aux : Bytes) :
+    (nonceInput s d aux).size = 66 ∧
+    ∀ i : Nat, i < 66 → (nonceInput s d aux)[i]! =
+      ((be 66 d)[i]! ^^^ (derive s 66 "schnorr/aux" [aux])[i]!) := by
+  have h : (derive s 66 "schnorr/aux" [aux]).size = 66 := width _ _
+  have k : (be 66 d).size = 66 := by simp [be]
+  simp only [nonceInput, transcript_exact]
+  have len : ((be 66 d).zipWith (· ^^^ ·) (derive s 66 "schnorr/aux" [aux])).size = 66 := by
+    simp [h, k]
+  refine ⟨len, ?_⟩
+  intro i hi
+  rw [getElem!_pos _ _ (by rw [len]; exact hi), getElem!_pos _ _ (by rw [k]; exact hi),
+    getElem!_pos _ _ (by rw [h]; exact hi)]
+  simp
+
 def signBytes (s : Profile) (d : Nat) (msg aux : Bytes) :=
   let pk := pack (base d)
-  let w := (be 66 d).zipWith (· ^^^ ·) (transcript s 66 "schnorr/aux" [aux])
+  let w := nonceInput s d aux
   let k := scalarDraw s "schnorr/nonce" [w,pk,msg]
   let r := pack (base k)
   let e := challenge s [r,pk,msg]
@@ -242,7 +263,7 @@ def signBytes (s : Profile) (d : Nat) (msg aux : Bytes) :=
 
 theorem sign_bytes_exact (s : Profile) (width : Width s) (d : Nat) (msg aux : Bytes) :
     signBytes s d msg aux = schnorr s d msg aux := by
-  simp only [signBytes, transcript_exact, hash_exact s width, challenge_exact s width, schnorr, response]
+  simp only [signBytes, nonceInput, transcript_exact, hash_exact s width, challenge_exact s width, schnorr, response]
   rfl
 
 -- Model failure before release as well as the successful response.
@@ -250,7 +271,7 @@ def checked (s : Profile) (sk msg aux : Bytes) : Option Bytes := do
   let pk ← publicX sk
   guard (aux.size = 32)
   let d := num sk
-  let w := (be 66 d).zipWith (· ^^^ ·) (transcript s 66 "schnorr/aux" [aux])
+  let w := nonceInput s d aux
   guard (scalarDraw s "schnorr/nonce" [w,pk,msg] ≠ 0)
   let sig := signBytes s d msg aux
   guard (verify s pk msg sig)
@@ -258,7 +279,7 @@ def checked (s : Profile) (sk msg aux : Bytes) : Option Bytes := do
 
 theorem checked_exact (s : Profile) (width : Width s) (sk msg aux : Bytes) :
     checked s sk msg aux = signChecked s sk msg aux := by
-  simp only [checked, transcript_exact, hash_exact s width, sign_bytes_exact s width, signChecked]
+  simp only [checked, nonceInput, transcript_exact, hash_exact s width, sign_bytes_exact s width, signChecked]
 
 def expandNode (s : Profile) (tag : String) (parts : List Bytes) :=
   let block := transcript s 130 tag parts

@@ -49,6 +49,14 @@ fn wide(bytes: &[u8; 66]) -> Scalar {
         + Scalar::reduce(&FieldBytes::from(*low))
 }
 
+// The nonce input is an opaque 66-byte string. Unlike a draft 6 scalar
+// draw, its first byte retains all eight bits of the auxiliary mask.
+pub(crate) fn apply_aux_mask(secret: &mut [u8; 66], mask: &[u8; 66]) {
+    for (byte, mask) in secret.iter_mut().zip(mask) {
+        *byte ^= mask;
+    }
+}
+
 pub(crate) fn mask_draw(bytes: &mut [u8; 66]) {
     bytes[0] &= 1;
 }

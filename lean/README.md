@@ -14,6 +14,7 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Envelope](Envelope.lean) | Typed private and public imports agree with each pinned `readNode` filtered by kind. The two kinds are disjoint. The chain code cannot change acceptance. | Assumes Rust scalar and point parsing match the Lean predicates. Chain changes can change descendants. |
 | [Wire](Wire.lean) | Header acceptance, parity reconstruction, compact header round trip and agreement with upstream point packing | Given canonical coordinates |
 | [Wire](Wire.lean) | Incremental framing agrees with each draft. The pinned SHAKE squeeze loop returns the requested number of bytes | No cryptographic property of SHAKE is assumed or derived |
+| [Wire](Wire.lean) | Both nonce paths mix all 66 secret bytes with the corresponding bytes of the framed auxiliary request, including the first and last | Uses the XOF width property. Makes no claim about entropy or timing |
 | [Wire](Wire.lean) | Full reduction (v4/v5) and masked reduction with one subtraction (v6) agree with the reference integer maps. An HD split preserves all 64 chain bytes | The output-width hypothesis for a generic XOF is proved for the pinned Lean SHAKE model |
 | [Wire](Wire.lean) | Checked Schnorr bytes, private child paths and batch coefficient acceptance agree with the fallible specification | Includes zero nonce, verification, index and scalar rejection. Uses upstream group and verification definitions |
 | [Wire](Wire.lean) | Left padding a 32-byte challenge preserves its integer and leaves it below the group order. The challenge uses a separate 32-byte request in v5/v6 | Uses only the squeeze length |
@@ -38,13 +39,14 @@ and preserves the chain and key bytes. Encoding replaces every byte of
 an arbitrary destination and round trips valid metadata with any payload.
 These checks stop before curve membership and scalar arithmetic.
 
-[Ten scalar harnesses](../verify/scalar.rs) run separately with
+[Eleven scalar harnesses](../verify/scalar.rs) run separately with
 `scripts/check-scalars.sh`. They use the locked `p521` and `primefield` crates.
 
 | Kani pass | Symbolic inputs | What is checked |
 | --- | --- | --- |
 | Default 64-bit backend | All pairs of canonical Montgomery residues | Addition and subtraction return the unique canonical result. Doubling and negation satisfy the same sum relation. Coverage checks reach both zero inputs and modular wraparound. |
 | Default 64-bit backend | Any 66-byte draw and any 32-byte challenge | The v6 mask retains exactly the low 521 bits. The short challenge has a 34-byte zero prefix and an unchanged suffix before reduction. |
+| Default 64-bit backend | Independent 66-byte secret and mask arrays | The shared in-place nonce mask uses the corresponding bit of each input at every position. No scalar mask is applied to this string. |
 | Portable conditional moves | All 66-byte inputs | The response parser accepts exactly integers below the group order, including zero. This assertion concerns acceptance only. |
 | Portable conditional moves | Canonical Montgomery residues and either selection bit | Scalar equality and conditional selection agree with word comparison and selection. `SigningKey::from_scalar` rejects zero and preserves every accepted residue. |
 
