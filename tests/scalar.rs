@@ -200,7 +200,11 @@ fn inverses_match_lean() {
 fn inverses_are_canonical_and_adjusted() {
     let r2 = Uint::from_words(vector("r2"));
     let n = NistP521::ORDER.as_nz_ref();
-    for x in residues() {
+    // Raw multiples of three force r initial even steps. Cover the
+    // polygon cases and swaps on either side of batch boundaries.
+    let prefixes = [0, 1, 2, 3, 25, 26, 27, 61, 62, 63, 123, 124, 125, 519]
+        .map(|r| Uint::<9>::from_u64(3).shl_vartime(r));
+    for x in residues().chain(prefixes) {
         let inverse = from_raw(x.to_words()).invert().unwrap();
         let y = Uint::from_words(raw(inverse));
         assert!(y < *n.as_ref());

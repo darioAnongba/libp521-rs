@@ -23,7 +23,8 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Generator](Generator.lean) | The signed byte mask selects the right multiple for every digit from −8 to 8. The selected digits recombine to the input integer. The modeled P-521 scan visits the same 1,064 table entries in the same order for every input | Assumes correct table construction, group operations and constant-time conditional selection |
 | [Scalar](Scalar.lean) | The nine-word Montgomery representation is reversible modulo the draft order. The integer sum check implies modular addition and subtraction after decoding | Models the harness's comparison and carry logic. Assumes the Rust word representation corresponds to the model |
 | [Montgomery](Montgomery.lean) | Products and squares decode to the corresponding operations modulo the order. Both conversions agree with `Scalar.encode` and `Scalar.decode`. Both round trips are exact for inputs below the order. | Models nine 64-bit words and the split products, carries and shifts in `crypto-bigint` 0.7.12. Assumes the Rust loops implement the modeled steps. |
-| [Inversion](Inversion.lean) | Zero rejects. Every successful inversion returns a canonical residue whose Montgomery product with the input is one. A converged coprime nonzero input succeeds. | Full signed integers. Convergence within the step budget is an open assumption for completeness. |
+| [Inversion](Inversion.lean) | Zero rejects. Every successful inversion returns a canonical residue whose Montgomery product with the input is one. A converged coprime nonzero input succeeds. | Full signed integers. Success uses coprimality. |
+| [Convergence](Convergence.lean) | After the 1,328 scheduled steps, the second remainder is zero for every canonical stored residue, including zero. | Uses the concrete order and the half-delta recurrence. No primality hypothesis is needed for convergence. |
 | [Jump](Jump.lean) | Low-word decisions agree with the full integers for up to 62 steps. Matrix entries stay bounded and the shift of the remainder pair is exact. | Assumes the signed step preserves the low 63 bits after each shift. Kani checks that step separately. |
 | [Invariants](Invariants.lean) | Normal child, signing, partial response and summing checked shares | Assumes the stated group action laws |
 | [Invariants](Invariants.lean) | Tweak accumulation and one response correction | Assumes finite intermediate points and the verified sum equation |
@@ -118,11 +119,22 @@ increases by at most two per step from one. A shifted result may differ
 from exact division by a multiple of `2^63`. [Lean](Jump.lean) proves
 those differences cannot change a batch's matrix or final delta.
 
+The [convergence proof](Convergence.lean) uses a polygon bound inspired by
+[Wuille's half-delta analysis](https://github.com/sipa/safegcd-bounds).
+Starting at stored delta one, `r` even steps and a swap take delta to
+`1 − 2r`. It returns to one after another `r` steps. Lean checks eight
+linear inequalities and their negatives for this entire block. The
+polygon shrinks by a factor of `(25/33)^(2r+1)`. Divisibility of the
+initial remainder by `2^r` ensures a nonzero remainder leaves enough
+steps for the block. The exact integer check `2n · 25^1328 < 33^1328`
+closes the proof. Batch adjustments leave both remainders and delta
+unchanged. A nonzero input coprime to `n` therefore succeeds.
+
 [Native tests](../tests/scalar.rs) compare both final signs against
 [Lean-generated inverses](ScalarVectors.lean), reject zero and check
 the adjusted product by wide division, including deliberately altered
-results. Universal convergence within 1,328 steps and correspondence of
-the full Rust loops, including signed wide arithmetic, remain open.
+results. Correspondence of the full Rust loops, including signed wide
+arithmetic, remains open.
 These checks make no timing claim.
 
 ### Protocol coverage
