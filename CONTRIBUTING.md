@@ -97,7 +97,7 @@ fall back to another profile after verification fails.
 
 ## Rust proofs and secret-flow checks
 
-On Linux, install Valgrind with its headers and a C compiler. Use rustup
+On Linux, install Valgrind with its headers, a C compiler and `ar`. Use rustup
 for Kani's toolchain. Run these from the root of this checkout.
 
 ```sh
