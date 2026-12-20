@@ -21,6 +21,28 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - run: cargo +stable bench --locked --bench protocols -- --test
 
+  regtest:
+    name: SHRINCSnet regtest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: shrincsnet/bitcoin-dev
+          ref: dce96a5918a795d4e46e14d90bab58685b46ff9e
+          path: node
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libboost-dev ninja-build
+      - name: Build the pinned daemon and CLI
+        run: |
+          cmake -G Ninja -S node -B build -DENABLE_WALLET=OFF -DENABLE_IPC=OFF \
+            -DBUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG"
+          cmake --build build --parallel 4 --target bitcoind bitcoin-cli
+      - run: scripts/check-regtest.sh node build/bin
+
   lean:
     name: Lean (${{ matrix.draft }})
     strategy: &references

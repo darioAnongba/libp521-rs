@@ -25,6 +25,33 @@ draft 4 benchmark checkout at `848ce8e` to reproduce the
 Signing includes self-verification. The two-party benchmark includes
 randomness and both signers, with roster construction outside the timer.
 
+## SHRINCSnet regtest
+
+`cargo test --locked --release --test tapscript` runs the 49 offline
+fixtures. For the live test use Python 3.11+, a C++ compiler, CMake, Ninja
+and Boost headers. Build the exact [bitcoin-dev #120](https://github.com/shrincsnet/bitcoin-dev/pull/120)
+revision in a separate directory. From this crate, with `work` set to
+an empty absolute test directory, run
+
+```sh
+git init "$work/node"
+git -C "$work/node" fetch --depth=1 https://github.com/shrincsnet/bitcoin-dev.git dce96a5918a795d4e46e14d90bab58685b46ff9e
+git -C "$work/node" checkout --detach FETCH_HEAD
+cmake -G Ninja -S "$work/node" -B "$work/build" -DENABLE_WALLET=OFF -DENABLE_IPC=OFF -DBUILD_TESTS=OFF
+cmake --build "$work/build" --parallel 4 --target bitcoind bitcoin-cli
+scripts/check-regtest.sh "$work/node" "$work/build/bin"
+```
+
+The runner checks the revision and fixture bytes, then creates a private
+regtest directory with P2P disabled and standard relay policy enabled.
+It sets P2MR and HashCover to height 1 and P-521 to height 105. A draft 4
+P2MR spend must cross the policy boundary at activation. A Taproot script
+spend adds an explicit SIGHASH_ALL byte. The second P2MR path requires
+secp256k1, P-521 and a stateless SHRINCS signature from the node's Python
+test helper. Each corrupted signature must fail individually. The mined
+transactions must match the submitted witnesses. These heights apply only
+to this local chain. The script removes its data directory on exit.
+
 ## Reference vectors
 
 Use a clean [libp521](https://github.com/Roasbeef/libp521) checkout for each draft.

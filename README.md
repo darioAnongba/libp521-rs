@@ -85,10 +85,15 @@ Repacking cannot convert signatures between drafts.
 
 [SHRINCSnet PR #120](https://github.com/shrincsnet/bitcoin-dev/pull/120)
 proposes a packed draft 4 verifier. The [Schnorr tests](tests/shrincsnet.rs)
-check its published positive and negative cases. The existing
+check its published positive and negative cases. CI also [replays 49
+transactions](tests/tapscript.rs) and [mines Rust-signed spends](tests/tapscript/regtest.rs)
+on an isolated node built from the pinned PR. See the
+[regtest instructions](CONTRIBUTING.md#shrincsnet-regtest).
+
+The existing
 [BDK prototype](https://github.com/shrincsnet/bdk-dev/blob/feat/p2mr/crates/p521/src/lib.rs)
 uses a separate x-only scheme with tagged SHA-512. This standalone crate
-does not implement consensus validation, sighashes or wallet integration.
+keeps transaction hashing, script checks and node interaction in tests.
 See the [compatibility review](REVIEW.md) for scope and assumptions.
 
 ## Reproduce the checks

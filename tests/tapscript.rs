@@ -3,6 +3,8 @@
 //! prevouts determine the digest. No expected digest comes from this crate.
 #[path = "tapscript/sighash.rs"]
 mod digest;
+#[path = "tapscript/regtest.rs"]
+mod regtest;
 use bitcoin::{
     Script, TapLeafHash, TapNodeHash, TapSighashType, Transaction, TxOut, Witness,
     consensus::deserialize,
