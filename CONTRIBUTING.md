@@ -25,6 +25,26 @@ draft 4 benchmark checkout at `848ce8e` to reproduce the
 Signing includes self-verification. The two-party benchmark includes
 randomness and both signers, with roster construction outside the timer.
 
+## C interoperability and benchmarks
+
+Use a C99 compiler (`cc`), GNU make, Python 3 and stable Rust. Start with
+an empty directory for the C checkout. From the Rust repo, run
+
+```sh
+git init ../libsecp521r1
+git -C ../libsecp521r1 fetch --depth=1 https://github.com/rbitcoin-org/libsecp521r1.git 97dcedb26a5000517dc387377a9b2e845e0317d5
+git -C ../libsecp521r1 checkout --detach FETCH_HEAD
+scripts/compare-c.py --test ../libsecp521r1
+scripts/compare-c.py ../libsecp521r1
+```
+
+The first command after checkout runs the cross-checks and exercises
+each operation once. The second also collects timings. Use an idle host
+and record both compiler versions and flags. The script builds a temporary
+benchmark package. C linkage is confined to that package. When updating
+the C pin, check the draft, argument sizes and verification steps in
+[the fixtures](interop/c) and update the workflow and benchmark notes.
+
 ## SHRINCSnet regtest
 
 `cargo test --locked --release --test tapscript` runs the 49 offline

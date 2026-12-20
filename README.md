@@ -111,7 +111,10 @@ See the [compatibility review](REVIEW.md) for scope and assumptions.
   Montgomery row and SafeGCD batch with Lean on synthetic inputs.
 - [Secret-flow checks](SECURITY.md#secret-dependent-control-flow) exercise
   an instrumented release build on Linux. Timing safety remains open.
-- [Benchmarks](BENCHMARKS.md) compare seven wallet operations on the same host.
+- [Rust and C](interop/c) compare draft 4 signatures and HD envelopes
+  and verify each other's two-party MuSig2 signatures.
+- [Benchmarks](BENCHMARKS.md) compare wallet operations against
+  Rearden's C implementation and Roasbeef's Go implementation.
 
 See [the setup instructions](CONTRIBUTING.md) for the pinned Go checkouts,
 Lean toolchain and local commands.
