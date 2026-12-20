@@ -44,10 +44,16 @@ The [proposed tapscript verifier](https://github.com/shrincsnet/bitcoin-dev/blob
 in PR #120 uses packed draft 4. [Rust tests](tests/shrincsnet.rs) check all
 19 Schnorr cases and reproduce the first signature. All 34 valid signatures
 from the separate x-only suite must fail under draft 4. The fixture files
-and their MIT notice come from that commit. These tests take the message
-bytes as given. A witness may also carry a hash type. Sighash computation,
-witness parsing, activation and script execution belong to a separate
-integration test.
+and their MIT notice come from that commit.
+
+The [transaction replay](tests/tapscript.rs) independently reconstructs
+Taproot and P2MR commitments and the signature messages from all 49
+[script fixtures](tests/vectors/shrincsnet/p521_tapscript_vectors.json).
+It checks 23 accepts and 26 rejects, including the two cases with P-521
+disabled, annexes, code separators, explicit hash types, mixed keys and
+validation weight. It supports only the operations and encodings in that
+corpus. Unknown instructions panic even in a negative case. The comparison
+covers acceptance, without matching a particular node error string.
 
 ## Remaining boundaries
 
