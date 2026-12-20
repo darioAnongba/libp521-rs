@@ -68,6 +68,9 @@ jobs:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y elan
       - run: scripts/check-reference.sh reference
+      - name: Prove scalar primality and total inversion
+        if: matrix.draft == 'v6'
+        run: scripts/check-prime.sh reference
 
   interop:
     name: Go interop (${{ matrix.draft }})

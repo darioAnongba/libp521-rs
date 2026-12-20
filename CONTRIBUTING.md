@@ -68,6 +68,17 @@ for draft in v4 v5 v6; do
 done
 ```
 
+Run the separate scalar primality and total inversion check once.
+
+```sh
+scripts/check-prime.sh /path/to/libp521-v6
+```
+
+This step uses Lake from the pinned Lean toolchain. It fetches the
+upstream mathlib dependencies and the relevant cache entries on the
+first run. Keep the checkout clean. The remaining checks work without
+mathlib.
+
 The reference script compiles both upstream Lean oracles and the local
 proofs in a temporary directory. It compares the full expanded outputs
 with `packed66`, `short256` and `masked521` respectively. For drafts 5 and 6

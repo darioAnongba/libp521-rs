@@ -28,6 +28,7 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Jump](Jump.lean) | Low-word decisions agree with the full integers for up to 62 steps. Matrix entries stay bounded and the shift of the remainder pair is exact. | Assumes the signed step preserves the low 63 bits after each shift. Kani checks that step separately. |
 | [Wide](Wide.lean) | The two matrix rows, signed shifts and masked corrections produce the same state as each scheduled batch. | Uses exact signed products and sums. The word equations for negation and shifting are checked separately against Rust. |
 | [Products](Products.lean) | Word-level matrix products, signed combinations, borrows, reduction and normalization give the same inverse as the full-integer model for every canonical input. | Models nine low words and one high word. The Rust checks cover the components separately. |
+| [Prime](Prime.lean) | The scalar order is prime. The word model rejects zero and every nonzero canonical residue has a canonical inverse with Montgomery product one. | Uses the pinned Lucas certificate and mathlib. No coprimality hypothesis remains. |
 | [Invariants](Invariants.lean) | Normal child, signing, partial response and summing checked shares | Assumes the stated group action laws |
 | [Invariants](Invariants.lean) | Tweak accumulation and one response correction | Assumes finite intermediate points and the verified sum equation |
 | [Invariants](Invariants.lean) | Valid rows satisfy the weighted batch equation | Completeness for arbitrary weights. No soundness bound |
@@ -181,6 +182,22 @@ end-to-end equivalence of the compiled loop or constant-time execution.
 [Lean-generated inverses](ScalarVectors.lean), reject zero and check
 the adjusted product by wide division. They reject deliberately altered
 results and reversed signs around every internal word boundary.
+
+### Scalar order and total inversion
+
+[Prime.lean](Prime.lean) checks that the order in [Invariants](Invariants.lean)
+equals the integer certified by the pinned
+[PrimeN](https://github.com/Roasbeef/libp521/blob/a19d6d29309f57b46885c9ead8d6605faef9c403/lean/PrimeN.lean).
+The certificate uses Lucas primality. It is shared by all three pins.
+For `0 < x < order`, primality implies coprimality, which discharges
+the last input hypothesis of `Convergence.succeeds`. The resulting
+`inverse_spec` covers every canonical raw scalar, including zero. It
+concerns the scalar modulus, separate from the coordinate field.
+
+[The certificate check](../scripts/check-prime.sh) builds the upstream
+proof and checks the local theorem. It rejects transitive dependencies
+on axioms other than `propext`, `Classical.choice` and `Quot.sound`.
+CI runs it once with the draft 6 pin.
 
 ### Arithmetic traces
 

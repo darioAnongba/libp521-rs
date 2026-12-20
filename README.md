@@ -103,7 +103,9 @@ See the [compatibility review](REVIEW.md) for scope and assumptions.
 - [Lean](lean/README.md) checks selected protocol and arithmetic models,
   including [Montgomery arithmetic](lean/README.md#montgomery-conversion)
   and [scalar inversion](lean/README.md#scalar-inversion).
-  Kani checks [wire conversions](verify/wire.rs) and [scalar operations](verify/scalar.rs)
+  The [inversion theorem](lean/Prime.lean) uses the certified prime order
+  to prove that the word model rejects zero and inverts every other
+  canonical scalar. Kani checks [wire conversions](verify/wire.rs) and [scalar operations](verify/scalar.rs)
   in Rust, including the locked RustCrypto backend on 64-bit targets.
 - [Arithmetic traces](lean/README.md#arithmetic-traces) compare each
   Montgomery row and SafeGCD batch with Lean on synthetic inputs.
