@@ -80,6 +80,11 @@ and the order minus one. They exercise both outcomes of the final subtraction.
 Only the validity and equality bits are released. The equality bit must
 still carry a mark before release.
 
+The product checks mark each of the nine stored words in turn. They test
+both operand positions against tripling by addition and compare squaring
+to an unmarked product. Both signs of one exercise the two final correction
+outcomes. Each comparison must retain a mark until its result is released.
+
 For fixed-base multiplication, the driver marks a single byte and exercises
 all signed radix-16 digits near each end of the scalar, a carry chain into
 the top byte, zero and bit 520. The result must retain marks through the

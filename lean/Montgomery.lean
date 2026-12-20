@@ -1,6 +1,6 @@
 import Scalar
 
-/- P-521 scalar conversion in crypto-bigint 0.7.12, modular/{mul,reduction}.rs.
+/- P-521 scalar arithmetic in crypto-bigint 0.7.12, modular/{mul,reduction}.rs.
    One word is consumed per round. Model the accumulator as an unbounded
    integer and prove the bounds needed by the nine-word implementation. -/
 namespace Packed521.Scalar.Montgomery
@@ -28,10 +28,10 @@ theorem mac (a b z c : Nat) (ha : a < B) (hb : b < B) (hz : z < B) (hc : c < B) 
   unfold B at *
   exact ⟨by omega, by omega, Nat.mod_add_div _ _⟩
 
--- The import loop splits the two double words before adding them.
+-- The multiplication loop splits the two double words before adding them.
 -- Adding them directly could require 129 bits. Keep the carry bound
 -- from the previous column, including when the low halves overflow.
-def importLimb (a u b m z c : Nat) : Nat × Nat :=
+def mulLimb (a u b m z c : Nat) : Nat × Nat :=
   let p := a*b + z
   let q := u*m + c
   let lo := p % B + q % B
@@ -42,14 +42,14 @@ theorem column (a b z u m c : Nat) (ha : a < B) (hb : b < B) (hz : z < B)
     let p := a*b + z
     let q := u*m + c
     let lo := p % B + q % B
-    let pair := importLimb a u b m z c
+    let pair := mulLimb a u b m z c
     p < B^2 ∧ q < B^2 ∧ lo < 2*B ∧ pair.2 ≤ 2*B-2 ∧
       pair.1 + B * pair.2 = p + q := by
   have limit : (B-1)*(B-1) = 2^128 - 2*B + 1 := by decide
   have hp := Nat.mul_le_mul (show a ≤ B-1 by omega) (show b ≤ B-1 by omega)
   have hq := Nat.mul_le_mul (show u ≤ B-1 by omega) (show m ≤ B-1 by omega)
   rw [limit] at hp hq
-  dsimp only [importLimb]
+  dsimp only [mulLimb]
   rw [show B^2 = 2^128 by decide]
   unfold B at *
   omega
@@ -115,10 +115,10 @@ def step (z a y : Nat) :=
 -- the integer step used by the outer induction.
 theorem row_step (z a y : Nat) (hz : z < radix) (ha : a < B) (hy : y < radix) :
     let u := factor (z + a*y)
-    row B (importLimb a u) 9 y order z 0 / B = step z a y := by
+    row B (mulLimb a u) 9 y order z 0 / B = step z a y := by
   let u := factor (z + a*y)
   have hu : u < B := Nat.mod_lt _ (by decide)
-  have eq := row_exact B (importLimb a u) a u (2*B-2) (by decide)
+  have eq := row_exact B (mulLimb a u) a u (2*B-2) (by decide)
     (fun b m t c hb hm ht hc => (column a b t u m c ha hb ht hu hm hc).2.2.2)
     9 y order z 0 (by rwa [radix_eq]) (by decide) (by rwa [radix_eq]) (by decide)
   dsimp only
@@ -126,7 +126,7 @@ theorem row_step (z a y : Nat) (hz : z < radix) (ha : a < B) (hy : y < radix) :
   rfl
 
 -- Retrieval uses a single multiply-add per column. The input digit is
--- the initial carry, so the second product in the import loop disappears.
+-- the initial carry, so the second product in the multiplication loop disappears.
 def retrieveLimb (u _ m z c : Nat) : Nat × Nat :=
   let t := u*m + z + c
   (t % B, t / B)
@@ -162,7 +162,7 @@ theorem step_bound (z a y : Nat) (hz : z < order + y) (ha : a < B) :
   rw [Nat.div_lt_iff_lt_mul (by decide), Nat.add_mul, Nat.mul_comm order, Nat.mul_comm y]
   omega
 
--- No round of either conversion needs a tenth word in the accumulator.
+-- No round of a reduced product needs a tenth word in the accumulator.
 theorem fits_nine (z a y : Nat) (hz : z < order + y) (ha : a < B) (hy : y < order) :
     step z a y < radix := by
   have h := step_bound z a y hz ha
@@ -273,23 +273,65 @@ theorem export_exact (x : Nat) (hx : x < order) :
 
 -- Use only the low word to derive u. Store exactly nine words after
 -- shifting right one word. The discarded high carry is always zero.
-def importRow (z a y : Nat) :=
+def mulRow (z a y : Nat) :=
   let u := factor (z % B + a*(y % B))
-  row B (importLimb a u) 9 y order z 0 / B % radix
+  row B (mulLimb a u) 9 y order z 0 / B % radix
 
 def exportRow (z a _ : Nat) :=
   let u := factor (z % B + a)
   row B (retrieveLimb u) 9 0 order z a / B % radix
 
-theorem import_rows (x : Nat) : scan B importRow 9 x r2 0 = result x r2 := by
-  apply scan_eq B importRow step r2 (order+r2) (by decide) _
-    (fun z a hz ha => step_bound z a _ hz ha) _ _ _ (by decide)
+theorem mul_rows (x y : Nat) (hy : y < order) : scan B mulRow 9 x y 0 = result x y := by
+  apply scan_eq B mulRow step y (order+y) (by decide) _
+    (fun z a hz ha => step_bound z a _ hz ha) _ _ _ (Nat.add_pos_left (by decide) _)
   intro z a hz ha
-  have hr := r2_lt
   have h := two_orders_lt
-  dsimp only [importRow, factor]
-  rw [← low_word, row_step z a r2 (by omega) ha (by omega),
-    Nat.mod_eq_of_lt (fits_nine z a r2 hz ha hr)]
+  dsimp only [mulRow, factor]
+  rw [← low_word, row_step z a y (by omega) ha (by omega),
+    Nat.mod_eq_of_lt (fits_nine z a y hz ha hy)]
+
+-- The special widening-square path applies only to four limbs. With
+-- nine limbs RustCrypto passes the same operand twice to the product.
+def multiply (x y : Nat) := correct (scan B mulRow 9 x y 0)
+def square (x : Nat) := multiply x x
+
+theorem multiply_eq (x y : Nat) (hx : x < radix) (hy : y < order) :
+    multiply x y = decode (x*y) := by
+  have small := (nine x y hx).1
+  rw [multiply, mul_rows _ _ hy, correction _ (by omega), residue x y hx]
+
+theorem canonical_product (x y : Nat) (hx : x < order) (hy : y < order) :
+    multiply x y < order := by
+  rw [multiply_eq _ _ (Nat.lt_trans hx (by decide)) hy]
+  exact Nat.mod_lt _ (by decide)
+
+theorem decoded_product (x y : Nat) (hx : x < order) (hy : y < order) :
+    decode (multiply x y) = decode x * decode y % order := by
+  rw [multiply_eq _ _ (Nat.lt_trans hx (by decide)) hy]
+  unfold decode
+  rw [Nat.mod_mul_mod, Nat.mod_mul_mod, Nat.mul_mod_mod]
+  rw [Nat.mul_assoc x y inverse, Nat.mul_assoc x (y*inverse) inverse,
+    Nat.mul_assoc x inverse (y*inverse), Nat.mul_comm (y*inverse) inverse]
+
+theorem decoded_square (x : Nat) (hx : x < order) :
+    decode (square x) = decode x ^ 2 % order := by
+  rw [square, decoded_product _ _ hx hx, Nat.pow_two]
+
+theorem encoded_product (x y : Nat) :
+    multiply (encode x) (encode y) = encode (x*y) := by
+  have h (z : Nat) : encode z < order := Nat.mod_lt _ (by decide)
+  have back := encode_decode (multiply (encode x) (encode y))
+  rw [Nat.mod_eq_of_lt (canonical_product _ _ (h x) (h y)),
+    decoded_product _ _ (h x) (h y), decode_encode, decode_encode,
+    Nat.mod_mul_mod, Nat.mul_mod_mod] at back
+  rw [← back]
+  exact Nat.mod_mul_mod _ _ _
+
+-- Both operands have square 1 after decoding. Only the larger
+-- representative requires subtraction before returning that square.
+theorem square_correction_cases :
+    result (encode 1) (encode 1) = encode 1 ∧
+    result (encode (order-1)) (encode (order-1)) = order + encode 1 := by decide
 
 theorem export_rows (x : Nat) : scan B exportRow 9 x 1 0 = result x 1 := by
   apply scan_eq B exportRow step 1 (order+1) (by decide) _
@@ -302,11 +344,11 @@ theorem export_rows (x : Nat) : scan B exportRow 9 x 1 0 = result x 1 := by
     rw [Nat.mod_add_mod]
   rw [low, retrieve_step z a (by omega) ha, Nat.mod_eq_of_lt (fits_nine z a 1 hz ha (by decide))]
 
-def store (x : Nat) := correct (scan B importRow 9 x r2 0)
+def store (x : Nat) := multiply x r2
 def retrieve (x : Nat) := scan B exportRow 9 x 1 0
 
 theorem store_eq (x : Nat) (hx : x < radix) : store x = encode x := by
-  rw [store, import_rows, import_exact _ hx]
+  rw [store, multiply, mul_rows _ _ r2_lt, import_exact _ hx]
 
 theorem retrieve_eq (x : Nat) (hx : x < order) : retrieve x = decode x := by
   rw [retrieve, export_rows, export_exact _ hx]

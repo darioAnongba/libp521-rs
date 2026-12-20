@@ -98,6 +98,13 @@ fn negation() {
     check_sum(a, c, [0; 9]);
 }
 
+#[kani::proof]
+fn product_zero() {
+    let x = from_raw(any_residue());
+    assert!(same(raw(x * Scalar::ZERO), [0; 9]));
+    assert!(same(raw(Scalar::ZERO * x), [0; 9]));
+}
+
 // Uint::add_mod with a zero addend calls the same try_sub_with_carry
 // as Montgomery import, with zero carry and the full unreduced value.
 #[kani::proof]

@@ -131,3 +131,57 @@ fn conversion_correction_and_rejection() {
         assert!(matches!(SigningKey::from_bytes(&bytes), Err(Error::Scalar)));
     }
 }
+
+// Independent of Montgomery reduction. Work directly on residues using a
+// full 1152-bit product and integer division by the group order.
+fn wide_mod(x: Uint<9>, y: Uint<9>) -> Uint<9> {
+    Uint::rem_wide(x.widening_mul(&y), NistP521::ORDER.as_nz_ref())
+}
+
+fn residues() -> impl Iterator<Item = Uint<9>> {
+    let n = *NistP521::ORDER.as_ref();
+    let boundaries =
+        ["one", "last", "bit520", "inverse", "r2"].map(|s| Uint::from_words(vector(s)));
+    let bits = (0..521).flat_map(move |i| {
+        let mut words = [0; 9];
+        words[i / 64] = 1 << (i % 64);
+        let power = Uint::from_words(words);
+        [power, n.wrapping_sub(&power)]
+    });
+    boundaries.into_iter().chain(bits)
+}
+
+#[test]
+fn products_and_squares() {
+    let inverse = Uint::from_words(vector("inverse"));
+    let mut y = Uint::from_words(vector("r2"));
+    for x in residues().chain([Uint::ZERO]) {
+        let a = from_raw(x.to_words());
+        let b = from_raw(y.to_words());
+        let product = wide_mod(wide_mod(x, y), inverse).to_words();
+        let square = wide_mod(wide_mod(x, x), inverse).to_words();
+        assert_eq!(raw(a * b), product);
+        assert_eq!(raw(b * a), product);
+        assert_eq!(raw(a.square()), square);
+        assert_eq!(raw(a * a), square);
+        y = y.double_mod(NistP521::ORDER.as_nz_ref());
+    }
+}
+
+#[test]
+fn square_correction() {
+    // Lean's square_correction_cases checks both sides of the correction.
+    for sign in ["one", "last"] {
+        let x = from_raw(vector(sign));
+        assert_eq!(raw(x.square()), vector("one"));
+        assert_eq!(raw(x * -x), vector("last"));
+    }
+    // The uncorrected square of -1 would be noncanonical on the wire.
+    let unreduced = NistP521::ORDER
+        .as_ref()
+        .wrapping_add(&Uint::from_words(vector("one")));
+    assert!(matches!(
+        SigningKey::from_bytes(&be_bytes(&unreduced)),
+        Err(Error::Scalar)
+    ));
+}

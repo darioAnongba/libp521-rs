@@ -22,7 +22,7 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Nonces](Nonces.lean) | Early, preprocessed and message-bound MuSig2 nonce derivation and adaptor nonce inputs agree with the pinned model. Substitution or omission of the signer's pair rejects and consumes an attempt | Does not model process rollback, signer authentication or freshness of entropy |
 | [Generator](Generator.lean) | The signed byte mask selects the right multiple for every digit from −8 to 8. The selected digits recombine to the input integer. The modeled P-521 scan visits the same 1,064 table entries in the same order for every input | Assumes correct table construction, group operations and constant-time conditional selection |
 | [Scalar](Scalar.lean) | The nine-word Montgomery representation is reversible modulo the draft order. The integer sum check implies modular addition and subtraction after decoding | Models the harness's comparison and carry logic. Assumes the Rust word representation corresponds to the model |
-| [Montgomery](Montgomery.lean) | Both conversions agree with `Scalar.encode` and `Scalar.decode`. Both round trips are exact for inputs below the order. | Models nine 64-bit words and the split products, carries and shifts in `crypto-bigint` 0.7.12. Assumes the Rust loops implement the modeled steps. |
+| [Montgomery](Montgomery.lean) | Products and squares decode to the corresponding operations modulo the order. Both conversions agree with `Scalar.encode` and `Scalar.decode`. Both round trips are exact for inputs below the order. | Models nine 64-bit words and the split products, carries and shifts in `crypto-bigint` 0.7.12. Assumes the Rust loops implement the modeled steps. |
 | [Invariants](Invariants.lean) | Normal child, signing, partial response and summing checked shares | Assumes the stated group action laws |
 | [Invariants](Invariants.lean) | Tweak accumulation and one response correction | Assumes finite intermediate points and the verified sum equation |
 | [Invariants](Invariants.lean) | Valid rows satisfy the weighted batch equation | Completeness for arbitrary weights. No soundness bound |
@@ -40,13 +40,14 @@ and preserves the chain and key bytes. Encoding replaces every byte of
 an arbitrary destination and round trips valid metadata with any payload.
 These checks stop before curve membership and scalar arithmetic.
 
-[Fifteen scalar harnesses](../verify/scalar.rs) run separately with
+[Sixteen scalar harnesses](../verify/scalar.rs) run separately with
 `scripts/check-scalars.sh`. They use the locked `p521`, `primefield` and
 `primeorder` crates.
 
 | Kani pass | Symbolic inputs | What is checked |
 | --- | --- | --- |
 | Default 64-bit backend | All pairs of canonical Montgomery residues | Addition and subtraction return the unique canonical result. Doubling and negation satisfy the same sum relation. Coverage checks reach both zero inputs and modular wraparound. |
+| Default 64-bit backend | All canonical Montgomery residues | Multiplication by zero in either operand position returns nine zero words. |
 | Default 64-bit backend | Any nine-word integer below twice the order | Adding zero modulo the order exercises the same final subtraction as import with a zero high carry. The result is canonical and differs from the input by zero or one order. |
 | Default 64-bit backend | Four arbitrary 64-bit words | The retrieval loop's `Limb::carrying_mul_add` returns the exact low and high halves of the product plus both addends. |
 | Default 64-bit backend | Any 66-byte draw and any 32-byte challenge | The v6 mask retains exactly the low 521 bits. The short challenge has a 34-byte zero prefix and an unchanged suffix before reduction. |
@@ -85,11 +86,18 @@ Lean's constants and exercise both subtraction outcomes. Starting from
 direction for all 521 powers of two and their modular negatives. This
 catches errors that could cancel in a round trip.
 
+The nine-limb square uses the same loop as multiplication. Lean proves
+that for any two canonical residues the result is canonical after at most
+one subtraction. Squaring +1 skips the subtraction and squaring −1 takes
+it. Native tests compare both operand orders and squares to a separate
+1152-bit product and integer remainder, using the radix inverse from Lean.
+The Kani product check covers the zero factor only.
+
 Kani cannot interpret the inline assembly in `cmov` on x86-64 and AArch64.
 The second pass uses `cfg(miri)` to select its portable implementation.
 Only the byte-order harness replaces the two conversion functions. Matching
-the full Rust loops to Lean, native conditional moves, general field
-multiplication, inversion, curve operations and timing remain open.
+the full Rust loops to Lean, native conditional moves,
+inversion, curve operations and timing remain open.
 
 ### Protocol coverage
 

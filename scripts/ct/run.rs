@@ -5,6 +5,7 @@ use p521::{
         subtle::{ConditionallySelectable, ConstantTimeEq},
     },
 };
+use primefield::MontyFieldElement;
 fn private<const N: usize>(mut value: [u8; N]) -> [u8; N] {
     ct_probe::secret(&mut value);
     value
@@ -57,11 +58,20 @@ fn check_match<T: ConstantTimeEq + ?Sized>(actual: &T, expected: &T) {
     assert_eq!(ct_probe::public(same), 1);
 }
 
-fn montgomery_conversion() {
-    use primefield::MontyFieldElement;
+fn raw(x: Scalar) -> [u64; 9] {
+    MontyFieldElement::from(x).to_montgomery_words()
+}
 
-    let raw = |s| MontyFieldElement::from(s).to_montgomery_words();
-    let from_raw = |words| Scalar::from(MontyFieldElement::from_montgomery_words(words));
+fn from_raw(words: [u64; 9]) -> Scalar {
+    Scalar::from(MontyFieldElement::from_montgomery_words(words))
+}
+
+fn marked_word(mut words: [u64; 9], i: usize) -> Scalar {
+    words[i] = u64::from_le_bytes(private(words[i].to_le_bytes()));
+    from_raw(words)
+}
+
+fn montgomery_conversion() {
     let mut unit = [0; 9];
     unit[0] = 1;
     // The unscaled word 1 represents R⁻¹. Its import needs the final
@@ -79,10 +89,23 @@ fn montgomery_conversion() {
 
         // Start export afresh, independently of the marked parser.
         for i in 0..words.len() {
-            let mut residue = words;
-            residue[i] = u64::from_le_bytes(private(words[i].to_le_bytes()));
-            let out = from_raw(residue).to_bytes();
+            let out = marked_word(words, i).to_bytes();
             check_match(out.as_slice(), &bytes[..]);
+        }
+    }
+}
+
+fn montgomery_products() {
+    let three = Scalar::ONE.double() + Scalar::ONE;
+    // +1 and -1 exercise opposite final corrections when squared.
+    for x in [Scalar::ZERO, Scalar::ONE, -Scalar::ONE, three, -three] {
+        let triple = x.double() + x;
+        let square = x * x;
+        for i in 0..9 {
+            let marked = marked_word(raw(x), i);
+            check_match(&(marked * three), &triple);
+            check_match(&(three * marked), &triple);
+            check_match(&marked.square(), &square);
         }
     }
 }
@@ -147,6 +170,7 @@ fn main() {
     assert_eq!(ct_probe::marked(&ct_probe::public(private([1; 8]))), [0; 8]);
     native_selection();
     montgomery_conversion();
+    montgomery_products();
     generator_windows();
     v4::run();
     v5::run();
