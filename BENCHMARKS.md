@@ -1,6 +1,114 @@
 # Wallet benchmarks
 
+## Go, C and Rust on draft 4
+
+Each table measures all three implementations on one machine. Entries are
+median **microseconds per call**. Lower is faster. A dash means the API
+has no equivalent or the prepared table does not apply. Batch timing is
+for eight signatures and MuSig2 timing is for a complete two-party round.
+
+- [Go · Roasbeef/libp521](https://github.com/Roasbeef/libp521/tree/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14)
+  at the draft 4 interoperability pin.
+- [C · rbitcoin-org/libsecp521r1](https://github.com/rbitcoin-org/libsecp521r1/tree/97dcedb26a5000517dc387377a9b2e845e0317d5/p521)
+  at the same C pin as the earlier comparison.
+- [Rust · libp521-rs](https://github.com/darioAnongba/libp521-rs/tree/b1b86d89e73af3b1413f7a3cff25cc43153b343d)
+  with ordinary keys and with `prepare_verifier()` called before timing.
+
+Both machines gave the same ranking for each workload. **C** was
+fastest for Schnorr, adaptor pre-signing and MuSig2. **Go** was fastest
+for hardened private derivation. **Rust** was fastest for normal private
+and public derivation and for the two-library batch comparison.
+
+For repeated Schnorr verification, prepared Rust took about half as long
+as ordinary Rust. Go took 3.09× as long as prepared Rust on Linux and
+4.03× as long on macOS. Prepared Rust took 1.95× and 1.91× as long as C,
+respectively.
+
+### Linux x86-64
+
+[GitHub runner and logs](https://github.com/darioAnongba/libp521-rs/actions/runs/50803770815) · AMD EPYC 9V74 · Ubuntu 24.04 · Go 1.26.11 · GCC 13.3.0 · rustc 1.100.1
+
+| Operation | Go µs | C µs | Rust µs | Prepared Rust µs |
+| --- | ---: | ---: | ---: | ---: |
+| schnorr/sign+self-verify | 1465.17 | **280.30** | 953.91 | 528.96 |
+| schnorr/verify | 1088.36 | **180.43** | 772.28 | 352.26 |
+| adaptor/pre-sign | 1561.99 | **288.80** | 934.65 | 507.26 |
+| musig2/two-party-round | 13377.99 | **3120.07** | 7384.66 | 6959.61 |
+| batch/verify-8 | 6524.06 | — | **2183.44** | — |
+| hd/node-normal-private | 208.12 | 95.80 | **2.86** | — |
+| hd/node-hardened-private | **2.13** | 95.86 | 2.74 | — |
+| hd/node-normal-public | 292.02 | 231.46 | **176.55** | — |
+
+### macOS arm64
+
+Apple M4 Pro · macOS 26.6.2 · Go 1.26.1 · Apple Clang 21.0.0 · rustc 1.99.0
+
+| Operation | Go µs | C µs | Rust µs | Prepared Rust µs |
+| --- | ---: | ---: | ---: | ---: |
+| schnorr/sign+self-verify | 817.63 | **112.47** | 402.97 | 230.01 |
+| schnorr/verify | 602.47 | **78.25** | 323.88 | 149.63 |
+| adaptor/pre-sign | 864.23 | **115.97** | 394.46 | 220.13 |
+| musig2/two-party-round | 7433.93 | **1272.76** | 3214.98 | 2988.34 |
+| batch/verify-8 | 3688.89 | — | **888.98** | — |
+| hd/node-normal-private | 115.67 | 35.83 | **1.64** | — |
+| hd/node-hardened-private | **0.98** | 35.89 | 1.56 | — |
+| hd/node-normal-public | 155.23 | 94.59 | **78.75** | — |
+
+### How to read the comparison
+
+The drivers use a synthetic 32-byte seed filled with 42, a 32-byte
+message filled with 7 and 32 zero bytes of auxiliary input. The batch
+uses eight distinct messages under the same key. Setup and process
+startup are outside the timer. These are warm API measurements.
+
+- **Signing** includes self-verification and serialization. Each verifier
+  starts with a public key object and 132 signature bytes. The Go signer
+  derives its public key on each call. Rust caches it on first use and C
+  starts with a keypair. Prepared Rust also stores a table of public
+  multiples. On the Linux runner, preparing a draft 4 verifier took
+  553.64 µs. Two verifications under the same key covered that setup cost.
+- **HD** uses the same parent repeatedly. Each call derives a child at
+  index 42, with the hardened bit where indicated, computes the parent
+  fingerprint and returns a 146-byte envelope. The Go pin exposes
+  `ExtendedKey.Derive` and has no envelope exporter. Our [benchmark
+  adapter](interop/wallet_test.go) uses the pinned `hd/id` function and
+  the layout from [Go's transcript test](https://github.com/Roasbeef/libp521/blob/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14/bip32/extendedkey_test.go#L102-L200).
+  It reuses the packed parent for the fingerprint. Go's normal private
+  derivation still computes the public point internally. These timings
+  apply to siblings. A chain of fresh parents has different costs.
+- **MuSig2** includes fresh randomness, both signers, exchanged nonce
+  pairs, checked shares and a verified final signature. The roster is
+  built once. Go combines in one signer's session. Rust and C use a
+  separate combiner. Rust preparation affects the final check only.
+- **Batch verification** includes parsing eight signatures and drawing
+  fresh weights in Go and Rust. The C pin has no matching batch API.
+
+### Reproduce the three-way run
+
+Follow [the checkout instructions](CONTRIBUTING.md#c-interoperability-and-benchmarks),
+then run `scripts/compare-c.py ../libsecp521r1 --go ../libp521-v4` or
+dispatch [Wallet benchmarks](.github/workflows/benchmarks.yml) without a
+baseline. Before timing, the drivers compare the Schnorr signature,
+adaptor pre-signature and three HD envelopes byte for byte across all
+three implementations. Rust and C also verify Go's randomized MuSig2
+signature. CI runs these checks and exercises each call without timing
+thresholds.
+
+The [Go harness](interop/bench_test.go) uses one logical processor and
+three one-second measurements per operation before the paired Rust and
+C runs and three after. The Go column takes the median of all six measurements.
+The [Rust and C harness](interop/c/bench.rs) uses two Criterion passes
+with the order reversed. Each pass warms up for one second and targets
+three seconds for 30 samples per operation. The reported median uses all
+60 per-iteration times. Builds use the Go defaults, Cargo's bench profile
+and C `-O2` with window size 13. Small differences can reflect harness
+and host variability.
+
+
 ## Rust and C on draft 4
+
+This earlier run isolates the effect of the Rust optimizations. Its timings
+come from a different CPU than either three-way table above.
 
 We ran [libp521-rs at 4d67e43](https://github.com/darioAnongba/libp521-rs/tree/4d67e43)
 beside [Rearden's libsecp521r1 at 97dcedb](https://github.com/rbitcoin-org/libsecp521r1/tree/97dcedb26a5000517dc387377a9b2e845e0317d5/p521).
@@ -125,7 +233,8 @@ comparison omits that workload.
 
 Run [Wallet benchmarks](.github/workflows/benchmarks.yml) with baseline
 `6dafa633ee2443c32ba4ad507c29d915f7c1527f` to compare revisions on one runner.
-For a local run, follow the [checkout instructions](CONTRIBUTING.md#c-interoperability-and-benchmarks)
+The current workflow also includes Go for the newer revision.
+For a local Rust and C run, follow the [checkout instructions](CONTRIBUTING.md#c-interoperability-and-benchmarks)
 and run `scripts/compare-c.py ../libsecp521r1`. Each pass uses one Criterion
 binary with the C library linked only for this benchmark. The second pass
 reverses the Rust and C positions, keeping prepared Rust in the middle
@@ -143,6 +252,9 @@ exclude master seed expansion and use a fresh node for each iteration.
 The preparation case starts with an already derived public key.
 
 ## Historical Rust and Go comparison on draft 4
+
+This historical table uses a different Go pin and bare HD derivation.
+Use the [three-way comparison](#go-c-and-rust-on-draft-4) for current numbers.
 
 One local comparison on an Apple M4 Pro (macOS, arm64) with rustc 1.99.0,
 RustCrypto p521 0.14.1 and Go 1.26.1, using the [same draft 4 profile](https://github.com/Roasbeef/libp521/tree/848ce8e45789d1e3e310203b5d0944752354abce).
