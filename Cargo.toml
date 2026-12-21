@@ -25,5 +25,9 @@ serde_json = "1"
 name = "protocols"
 harness = false
 
+[[bench]]
+name = "verification"
+harness = false
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(p521_ct)', 'cfg(kani)'] }

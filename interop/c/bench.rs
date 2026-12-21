@@ -28,13 +28,21 @@ fn pair<R, C>(
     name: &str,
     mut rust: impl FnMut() -> R,
     mut native: impl FnMut() -> C,
+    prepared: Option<&mut dyn FnMut() -> R>,
 ) {
     let mut g = c.benchmark_group(name);
-    if std::env::var_os("P521_C_FIRST").is_some() {
+    let reverse = std::env::var_os("P521_C_FIRST").is_some();
+    if reverse {
         g.bench_function("c", |b| b.iter(&mut native));
-        g.bench_function("rust", |b| b.iter(&mut rust));
     } else {
         g.bench_function("rust", |b| b.iter(&mut rust));
+    }
+    if let Some(prepared) = prepared {
+        g.bench_function("prepared", |b| b.iter(&mut *prepared));
+    }
+    if reverse {
+        g.bench_function("rust", |b| b.iter(&mut rust));
+    } else {
         g.bench_function("c", |b| b.iter(&mut native));
     }
     g.finish();
@@ -47,7 +55,13 @@ fn wallets(c: &mut Criterion) {
     let key = &root.extended().key;
     let second = &other.extended().key;
     let pk = key.public_key();
-    let roster = Roster::new(&[pk, second.public_key()]).unwrap();
+    let members = [pk, second.public_key()];
+    let roster = Roster::new(&members).unwrap();
+    // Separate objects keep the baseline independent of preparation.
+    let prepared = SigningKey::from_bytes(&key.to_bytes()).unwrap();
+    let verifier = prepared.prepare_verifier();
+    let prepared_roster = Roster::new(&members).unwrap();
+    let aggregate = prepared_roster.prepare_verifier();
     let t = AdaptorSecret::from_bytes(&[1; 66]).unwrap().point();
     let msg = [7; 32];
     let aux = [0; 32];
@@ -79,7 +93,7 @@ fn wallets(c: &mut Criterion) {
         assert_eq!(unsafe { wallet_public(&mut out, black_box(42)) }, 1);
         out
     };
-    let round = || {
+    let round = |roster: &Roster| {
         let sessions = [key, second].map(|k| roster.start(k, msg).unwrap());
         let pairs = sessions.each_ref().map(|s| s.public_nonce());
         let shares = sessions.map(|s| s.sign(&pairs).unwrap());
@@ -107,40 +121,74 @@ fn wallets(c: &mut Criterion) {
             "private child mismatch"
         );
     }
-    for (joint, verifier, rust, native) in [
-        (0, pk, sig, c_sign()),
-        (1, roster.public_key(), round(), c_round()),
+    let mut prepared_sign = || prepared.sign(black_box(&msg), &aux).unwrap();
+    let mut prepared_presign = || {
+        prepared
+            .pre_sign(black_box(&msg), t, &aux)
+            .unwrap()
+            .to_bytes()
+    };
+    assert_eq!(prepared_sign(), sig);
+    assert_eq!(prepared_presign(), c_presign());
+    let joint_sig = round(&prepared_roster);
+    assert_eq!(unsafe { wallet_verify(&joint_sig, 1) }, 1);
+    for (joint, public_key, fast, rust, native) in [
+        (0, pk, verifier, sig, c_sign()),
+        (1, roster.public_key(), aggregate, round(&roster), c_round()),
     ] {
-        verifier.verify(&msg, &native).unwrap();
+        public_key.verify(&msg, &native).unwrap();
+        fast.verify(&msg, &native).unwrap();
         assert_eq!(unsafe { wallet_verify(&rust, joint) }, 1);
         let mut bad = rust;
         bad[131] ^= 1;
-        assert!(verifier.verify(&msg, &bad).is_err());
+        assert!(public_key.verify(&msg, &bad).is_err());
+        assert!(fast.verify(&msg, &bad).is_err());
         assert_eq!(unsafe { wallet_verify(&bad, joint) }, 0);
     }
 
-    pair(c, "schnorr/sign+self-verify", sign, c_sign);
+    pair(
+        c,
+        "schnorr/sign+self-verify",
+        sign,
+        c_sign,
+        Some(&mut prepared_sign),
+    );
     pair(
         c,
         "schnorr/verify",
         || pk.verify(&msg, black_box(&sig)).unwrap(),
         || assert_eq!(unsafe { wallet_verify(black_box(&sig), 0) }, 1),
+        Some(&mut || verifier.verify(&msg, black_box(&sig)).unwrap()),
     );
-    pair(c, "adaptor/pre-sign", presign, c_presign);
+    pair(
+        c,
+        "adaptor/pre-sign",
+        presign,
+        c_presign,
+        Some(&mut prepared_presign),
+    );
     pair(
         c,
         "hd/node-normal-private",
         || private(42),
         || c_private(42),
+        None,
     );
     pair(
         c,
         "hd/node-hardened-private",
         || private(HARDENED + 42),
         || c_private(HARDENED + 42),
+        None,
     );
-    pair(c, "hd/node-normal-public", derive, c_derive);
-    pair(c, "musig2/two-party-round", round, c_round);
+    pair(c, "hd/node-normal-public", derive, c_derive, None);
+    pair(
+        c,
+        "musig2/two-party-round",
+        || round(&roster),
+        c_round,
+        Some(&mut || round(&prepared_roster)),
+    );
     unsafe { wallet_close() };
 }
 

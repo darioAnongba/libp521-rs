@@ -19,7 +19,7 @@ jobs:
       - run: cargo +stable doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      - run: cargo +stable bench --locked --bench protocols -- --test
+      - run: cargo +stable bench --locked --bench protocols --bench verification -- --test
 
   regtest:
     name: SHRINCSnet regtest

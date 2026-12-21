@@ -59,19 +59,27 @@ def samples(home):
         rows.setdefault(op, {})[lang] = [
             ns / iters / 1000 for ns, iters in zip(data["times"], data["iters"])
         ]
-    if len(rows) != 7 or any(set(pair) != {"rust", "c"} for pair in rows.values()):
+    if len(rows) != 7:
         raise SystemExit(f"Incomplete Criterion results in {home}")
+    for name, results in rows.items():
+        expected = {"rust", "c"} if name.startswith("hd/") else {"rust", "prepared", "c"}
+        if set(results) != expected:
+            raise SystemExit(f"Incomplete samples for {name} in {home}")
     return rows
 
 
 def report(first, second):
     if first.keys() != second.keys():
         raise SystemExit("Workloads changed between passes")
-    print("| Operation | Rust µs | C µs | Rust / C |")
-    print("| --- | ---: | ---: | ---: |")
+    print("| Operation | Rust µs | Prepared µs | C µs | Rust / C | Prepared / C |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: |")
     for name in sorted(first):
-        r, c = (median(first[name][lang] + second[name][lang]) for lang in ("rust", "c"))
-        print(f"| {name} | {r:.2f} | {c:.2f} | {r / c:.2f}× |")
+        times = {lang: median(data + second[name][lang]) for lang, data in first[name].items()}
+        r, c = times["rust"], times["c"]
+        p = times.get("prepared")
+        prepared = f"{p:.2f}" if p is not None else "—"
+        ratio = f"{p / c:.2f}×" if p is not None else "—"
+        print(f"| {name} | {r:.2f} | {prepared} | {c:.2f} | {r / c:.2f}× | {ratio} |")
 
 
 def main():

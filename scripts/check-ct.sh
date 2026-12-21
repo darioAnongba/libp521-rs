@@ -20,8 +20,7 @@ awk -v field="$(grep '^primefield = ' Cargo.toml)" '
 cp Cargo.lock README.md "$tmp/"
 cp -R src "$tmp/"
 cp scripts/ct/run.rs scripts/ct/exercise.rs "$tmp/"
-mkdir "$tmp/benches"
-cp benches/protocols.rs "$tmp/benches/"
+cp -R benches "$tmp/"
 cat >> "$tmp/Cargo.toml" <<'EOF'
 
 [[bin]]

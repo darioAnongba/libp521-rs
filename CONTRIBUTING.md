@@ -17,6 +17,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 lean -DwarningAsError=true lean/Invariants.lean
 lean -DwarningAsError=true lean/Generator.lean
 cargo bench --locked --bench protocols
+cargo bench --locked --bench verification -- --noplot --sample-size 30 --warm-up-time 1 --measurement-time 3
 ```
 
 Run `scripts/compare.py /path/to/libp521` with Python 3 and the historical
@@ -39,11 +40,18 @@ scripts/compare-c.py ../libsecp521r1
 ```
 
 The first command after checkout runs the cross-checks and exercises
-each operation once. The second also collects timings. Use an idle host
+each operation once. Both ordinary and prepared Rust verifiers check C
+signatures. The second command also collects timings. Use an idle host
 and record both compiler versions and flags. The script builds a temporary
 benchmark package. C linkage is confined to that package. When updating
 the C pin, check the draft, argument sizes and verification steps in
 [the fixtures](interop/c) and update the workflow and benchmark notes.
+
+Use the `verification` benchmark above to measure key setup separately.
+It includes point operations, first use of a fresh private node and direct
+and prepared verification for each draft. For comparison across revisions
+keep the compiler, CPU and Cargo profile fixed. Do not include setup in
+only one side of a comparison.
 
 ## SHRINCSnet regtest
 
