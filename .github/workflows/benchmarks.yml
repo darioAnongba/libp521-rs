@@ -1,0 +1,59 @@
+name: Wallet benchmarks
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Optional full SHA of an ancestor with the same C benchmark pin
+        required: false
+        type: string
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: rbitcoin-org/libsecp521r1
+          ref: 97dcedb26a5000517dc387377a9b2e845e0317d5
+          path: reference
+          persist-credentials: false
+      - name: Record runner and compilers
+        run: |
+          lscpu
+          rustc -Vv
+          cc --version
+          git -C reference rev-parse HEAD
+      - name: Compare wallet calls on the same runner
+        env:
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          set -euo pipefail
+          compare() {
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$1"
+            echo "## $1" >> "$GITHUB_STEP_SUMMARY"
+            "$2/scripts/compare-c.py" reference | tee "$RUNNER_TEMP/$1.log"
+            grep '^|' "$RUNNER_TEMP/$1.log" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          }
+          if [[ -n "$BASELINE" ]]; then
+            [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$BASELINE" HEAD
+            mkdir "$RUNNER_TEMP/baseline"
+            git archive "$BASELINE" | tar -x -C "$RUNNER_TEMP/baseline"
+            compare "$BASELINE" "$RUNNER_TEMP/baseline"
+          fi
+          compare "$GITHUB_SHA" .
+      - name: Measure first use and preparation
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$GITHUB_SHA"
+          export CRITERION_HOME="$RUNNER_TEMP/components"
+          cargo bench --locked --bench verification -- --noplot \
+            --sample-size 30 --warm-up-time 1 --measurement-time 3
+          python3 scripts/report-verification.py "$CRITERION_HOME" | tee -a "$GITHUB_STEP_SUMMARY"

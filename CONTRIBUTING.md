@@ -53,6 +53,13 @@ and prepared verification for each draft. For comparison across revisions
 keep the compiler, CPU and Cargo profile fixed. Do not include setup in
 only one side of a comparison.
 
+The manual [Wallet benchmarks workflow](.github/workflows/benchmarks.yml)
+runs the C comparison and verification measurements on a single Linux
+runner. Optionally pass the full SHA of an ancestor with the same C
+pin to run it first. Both revisions must have `scripts/compare-c.py`.
+The run summary includes the medians. See the job log for the runner CPU
+and toolchain. Do not use the results as pass/fail thresholds.
+
 ## SHRINCSnet regtest
 
 `cargo test --locked --release --test tapscript` runs the 49 offline
