@@ -4,6 +4,7 @@ use p521::{
     NonZeroScalar,
     elliptic_curve::{sec1::ToSec1Point, subtle::CtOption},
 };
+use std::sync::OnceLock;
 use zeroize::Zeroizing;
 
 pub mod adaptor;
@@ -100,7 +101,10 @@ fn checked(key: PublicKey, msg: &[u8], r: PublicKey, s: Scalar) -> Result<Signat
 }
 
 /// A nonzero secret scalar. Never log its exported bytes.
-pub struct SigningKey(Zeroizing<NonZeroScalar>);
+pub struct SigningKey {
+    secret: Zeroizing<NonZeroScalar>,
+    public: OnceLock<PublicKey>,
+}
 impl SigningKey {
     /// Draw one private scalar from OS randomness. An invalid draw fails
     /// instead of looping on a potentially broken source.
@@ -125,7 +129,10 @@ impl SigningKey {
         if !accepted(valid) {
             return Err(Error::Scalar);
         }
-        Ok(Self(d))
+        Ok(Self {
+            secret: d,
+            public: OnceLock::new(),
+        })
     }
 
     pub(crate) fn from_scalar(d: Scalar) -> Result<Self> {
@@ -136,14 +143,16 @@ impl SigningKey {
         Zeroizing::new(self.secret().to_bytes().into())
     }
     pub(crate) fn secret(&self) -> Scalar {
-        **self.0
+        **self.secret
     }
-    /// Return the full public key.
+    /// Return the full public key, deriving it once on first use.
     pub fn public_key(&self) -> PublicKey {
-        let key = PublicKey(p521::PublicKey::from_secret_scalar(&self.0));
-        #[cfg(p521_ct)]
-        let key = ct_probe::public(key);
-        key
+        *self.public.get_or_init(|| {
+            let key = PublicKey(p521::PublicKey::from_secret_scalar(&self.secret));
+            #[cfg(p521_ct)]
+            let key = ct_probe::public(key);
+            key
+        })
     }
     fn masked_secret(&self, aux: &[u8; 32]) -> Zeroizing<[u8; 66]> {
         let mut w = self.to_bytes();
@@ -176,4 +185,22 @@ fn auxiliary_mask_uses_the_full_framed_request() {
         changed[i] ^= 1;
         assert_ne!(*input, *key.masked_secret(&changed));
     }
+}
+
+#[test]
+fn public_key_is_lazy_and_bound_to_one_secret() {
+    use hd::{Extended, HARDENED};
+    let root = Extended::master(&[42; 32]).unwrap();
+    let child = root.child(HARDENED).unwrap();
+    // A hardened Extended path never needs either public key.
+    assert!(root.key.public.get().is_none());
+    assert!(child.key.public.get().is_none());
+    let parent = root.key.public_key();
+    assert_eq!(root.key.public.get(), Some(&parent));
+    let sig = child.key.sign(b"child", &[0; 32]).unwrap();
+    let expected = PublicKey::finite(Point::GENERATOR * child.key.secret()).unwrap();
+    assert_eq!(child.key.public.get(), Some(&expected));
+    assert_eq!(child.key.public_key(), expected);
+    expected.verify(b"child", &sig).unwrap();
+    assert_eq!(parent.verify(b"child", &sig), Err(Error::Verification));
 }
