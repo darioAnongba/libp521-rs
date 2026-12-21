@@ -12,7 +12,9 @@ pub mod batch;
 pub mod hd;
 pub mod musig2;
 pub(crate) mod transcript;
+mod verifier;
 use transcript::{draw, expand, scalar};
+pub use verifier::Verifier;
 
 /// A finite public key, including its original sign.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,11 +65,16 @@ impl PublicKey {
     }
     /// Verify a packed Schnorr signature on arbitrary message bytes.
     pub fn verify(self, msg: &[u8], signature: &Signature) -> Result<()> {
-        let (r, s) = parse_signature(signature)?;
-        equation(
-            generator_mul(&s),
-            r.point() + self.point() * challenge(r, self, msg),
-        )
+        Verifier::new(self).verify(msg, signature)
+    }
+
+    /// Precompute public multiples for repeated verification under this key.
+    /// The returned verifier owns the table. One-off verification needs no heap.
+    #[must_use]
+    pub fn prepare_verifier(self) -> Verifier {
+        let verifier = Verifier::new(self);
+        verifier.prepare();
+        verifier
     }
 }
 
@@ -94,16 +101,16 @@ fn encode_expanded(r: PublicKey, s: Scalar) -> [u8; 132] {
     sig
 }
 
-fn checked(key: PublicKey, msg: &[u8], r: PublicKey, s: Scalar) -> Result<Signature> {
+fn checked(verifier: &Verifier, msg: &[u8], r: PublicKey, s: Scalar) -> Result<Signature> {
     let sig = pack(&encode_expanded(r, s));
-    key.verify(msg, &sig)?;
+    verifier.verify(msg, &sig)?;
     Ok(sig)
 }
 
 /// A nonzero secret scalar. Never log its exported bytes.
 pub struct SigningKey {
     secret: Zeroizing<NonZeroScalar>,
-    public: OnceLock<PublicKey>,
+    public: OnceLock<Verifier>,
 }
 impl SigningKey {
     /// Draw one private scalar from OS randomness. An invalid draw fails
@@ -147,11 +154,21 @@ impl SigningKey {
     }
     /// Return the full public key, deriving it once on first use.
     pub fn public_key(&self) -> PublicKey {
-        *self.public.get_or_init(|| {
+        self.verifier().key
+    }
+
+    /// Precompute public multiples once for subsequent signing and
+    /// adaptor self-checks. Returns the same verifier on repeated calls.
+    pub fn prepare_verifier(&self) -> &Verifier {
+        self.verifier().prepare()
+    }
+
+    fn verifier(&self) -> &Verifier {
+        self.public.get_or_init(|| {
             let key = PublicKey(p521::PublicKey::from_secret_scalar(&self.secret));
             #[cfg(p521_ct)]
             let key = ct_probe::public(key);
-            key
+            Verifier::new(key)
         })
     }
     fn masked_secret(&self, aux: &[u8; 32]) -> Zeroizing<[u8; 66]> {
@@ -163,11 +180,17 @@ impl SigningKey {
 
     /// Sign with auxiliary randomness. Prefer fresh random bytes for every call.
     pub fn sign(&self, msg: &[u8], aux: &[u8; 32]) -> Result<Signature> {
-        let key = self.public_key();
+        let verifier = self.verifier();
+        let key = verifier.key;
         let w = self.masked_secret(aux);
         let k = Zeroizing::new(draw("schnorr/nonce", &[&*w, &key.to_bytes(), msg]));
         let r = PublicKey::finite(generator_mul(&k))?;
-        checked(key, msg, r, *k + challenge(r, key, msg) * self.secret())
+        checked(
+            verifier,
+            msg,
+            r,
+            *k + challenge(r, key, msg) * self.secret(),
+        )
     }
 }
 
@@ -196,10 +219,10 @@ fn public_key_is_lazy_and_bound_to_one_secret() {
     assert!(root.key.public.get().is_none());
     assert!(child.key.public.get().is_none());
     let parent = root.key.public_key();
-    assert_eq!(root.key.public.get(), Some(&parent));
+    assert_eq!(root.key.public.get().unwrap().key, parent);
     let sig = child.key.sign(b"child", &[0; 32]).unwrap();
     let expected = PublicKey::finite(Point::GENERATOR * child.key.secret()).unwrap();
-    assert_eq!(child.key.public.get(), Some(&expected));
+    assert_eq!(child.key.public.get().unwrap().key, expected);
     assert_eq!(child.key.public_key(), expected);
     expected.verify(b"child", &sig).unwrap();
     assert_eq!(parent.verify(b"child", &sig), Err(Error::Verification));

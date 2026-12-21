@@ -60,6 +60,33 @@ fn main() -> Result<(), p521_bitcoin::Error> {
 Run `cargo test --locked --release` with stable Rust. See
 [the integration tests](tests/interop.rs) for a complete three-party round.
 
+## Reusing a key
+
+A signing key derives its public point on first use and keeps it for later
+calls. For repeated signatures or verification under one key, opt into
+a larger table of public multiples.
+
+```rust
+use p521_bitcoin::v4::SigningKey;
+
+fn main() -> Result<(), p521_bitcoin::Error> {
+    let key = SigningKey::from_bytes(&[1; 66])?;
+    let verifier = key.prepare_verifier();
+    for msg in [b"first".as_slice(), b"second"] {
+        let sig = key.sign(msg, &[0; 32])?; // synthetic inputs only
+        verifier.verify(msg, &sig)?;
+    }
+    Ok(())
+}
+```
+
+`SigningKey::prepare_verifier` also accelerates Schnorr and adaptor signing
+self-checks. A verifier without the secret key can call
+`PublicKey::prepare_verifier`. For repeated MuSig2 combinations, call
+`Roster::prepare_verifier` after applying tweaks. The table costs about
+32 KiB on draft 4 or 22 KiB on drafts 5 and 6. For a single signature use
+`PublicKey::verify` directly. See [setup costs and timings](BENCHMARKS.md).
+
 ## Protocol boundaries
 
 MuSig2 supports ordered additive tweaks and three nonce modes. Start with

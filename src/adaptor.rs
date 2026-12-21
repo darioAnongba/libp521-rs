@@ -2,7 +2,7 @@
 //! completed signature can recover the adaptor secret. Use a dedicated
 //! secret, never a signing key or a wallet derivation scalar.
 use super::{
-    Error, PublicKey, Result, Scalar, Signature, SigningKey, challenge, checked, draw,
+    Error, PublicKey, Result, Scalar, Signature, SigningKey, Verifier, challenge, checked, draw,
     encode_expanded, parse_expanded, parse_signature,
 };
 use p521::elliptic_curve::subtle::ConstantTimeEq;
@@ -39,7 +39,8 @@ pub struct PreSignature {
 impl SigningKey {
     /// Produce and self-verify a pre-signature bound to the adaptor point.
     pub fn pre_sign(&self, msg: &[u8], adaptor: PublicKey, aux: &[u8; 32]) -> Result<PreSignature> {
-        let key = self.public_key();
+        let verifier = self.verifier();
+        let key = verifier.key;
         let k = Zeroizing::new(draw(
             "schnorr/adaptor/nonce",
             &[
@@ -57,7 +58,7 @@ impl SigningKey {
             r,
             z: *k + challenge(r, key, msg) * self.secret(),
         };
-        pre.verify(key, msg, adaptor)?;
+        pre.verify_with(verifier, msg, adaptor)?;
         Ok(pre)
     }
 }
@@ -76,12 +77,16 @@ impl PreSignature {
 
     /// Verify zG = R - T + eP, excluding zero signing nonces.
     pub fn verify(&self, key: PublicKey, msg: &[u8], adaptor: PublicKey) -> Result<()> {
+        self.verify_with(&Verifier::new(key), msg, adaptor)
+    }
+
+    fn verify_with(&self, verifier: &Verifier, msg: &[u8], adaptor: PublicKey) -> Result<()> {
         if self.r == adaptor {
             return Err(Error::Verification);
         }
         super::equation(
             super::generator_mul(&self.z),
-            self.r.point() - adaptor.point() + key.point() * challenge(self.r, key, msg),
+            self.r.point() - adaptor.point() + verifier.challenge_point(self.r, msg),
         )
     }
 
@@ -96,7 +101,7 @@ impl PreSignature {
     ) -> Result<Signature> {
         super::equation(super::generator_mul(&secret.0.secret()), adaptor.point())?;
         self.verify(key, msg, adaptor)?;
-        checked(key, msg, self.r, self.z + secret.0.secret())
+        checked(&Verifier::new(key), msg, self.r, self.z + secret.0.secret())
     }
 
     /// Recover the secret from a verified completion with the same packed R.

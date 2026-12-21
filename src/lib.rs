@@ -28,7 +28,7 @@ use p521::{
     ProjectivePoint as Point, Scalar,
     elliptic_curve::subtle::{Choice, ConstantTimeEq},
 };
-pub use v4::{PublicKey, SigningKey, adaptor, batch, hd, musig2};
+pub use v4::{PublicKey, SigningKey, Verifier, adaptor, batch, hd, musig2};
 
 /// Failure to parse, derive, sign or verify.
 #[derive(Debug, PartialEq, Eq)]

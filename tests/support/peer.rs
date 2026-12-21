@@ -86,6 +86,9 @@ fn compare(id: u8, send: &mut impl Write, recv: &mut impl Read) {
     assert_eq!(watch.chain, read(recv));
 
     let sig = child.key.sign(&msg, &aux).unwrap();
+    let verifier = child.key.prepare_verifier();
+    verifier.verify(&msg, &sig).unwrap();
+    assert_eq!(child.key.sign(&msg, &aux).unwrap(), sig);
     let t = secret.point();
     let pre = child.key.pre_sign(&msg, t, &aux).unwrap();
     let completed = pre.adapt(pk, &msg, t, &secret).unwrap();
@@ -117,6 +120,9 @@ fn compare(id: u8, send: &mut impl Write, recv: &mut impl Read) {
         roster = roster.with_tweaks(&[scalar(id), scalar(17)]).unwrap();
     }
     assert_eq!(roster.public_key().to_bytes(), read(recv));
+    if id % 3 == 1 {
+        roster.prepare_verifier();
+    }
     let session = match id % 3 {
         0 => roster.start(&child.key, digest).unwrap(),
         1 => roster.preprocess(&child.key).unwrap().bind(digest),
@@ -193,11 +199,13 @@ fn compare_parsers(send: &mut impl Write, recv: &mut impl Read) {
     // of parity, response high bit and reserved header bits.
     let key = SigningKey::from_bytes(&scalar(3)).unwrap();
     let mut sig = key.sign(b"parser", &[0; 32]).unwrap();
+    let verifier = key.prepare_verifier();
     for header in 0..=255 {
         sig[0] = header;
         send.write_all(&[254]).unwrap();
         send.write_all(&sig).unwrap();
         let result = key.public_key().verify(b"parser", &sig);
+        assert_eq!(verifier.verify(b"parser", &sig), result);
         let parsed = matches!(result, Ok(()) | Err(p521_bitcoin::Error::Verification));
         assert_eq!([u8::from(parsed)], read(recv), "signature header {header}");
     }

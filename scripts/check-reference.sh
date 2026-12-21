@@ -14,7 +14,8 @@ done
 if [ "$draft" != v4 ]; then
     lean -DwarningAsError=true --root="$ref/lean" -o "$tmp/Compact.olean" "$ref/lean/Compact.lean"
 fi
-lean -DwarningAsError=true lean/Generator.lean
+lean -DwarningAsError=true --root=lean -o "$tmp/Generator.olean" lean/Generator.lean
+lean -DwarningAsError=true lean/Verifier.lean
 lean -DwarningAsError=true --root="lean/$draft" -o "$tmp/Rules.olean" "lean/$draft/Rules.lean"
 lean -DwarningAsError=true --root=lean -o "$tmp/Invariants.olean" lean/Invariants.lean
 lean -DwarningAsError=true --root=lean -o "$tmp/Scalar.olean" lean/Scalar.lean

@@ -16,7 +16,7 @@ Use synthetic keys only.
 | MuSig2 | Added packed-byte sorting, ordered key access and individual share verification. Check every share again at combination. Test all nine combinations of the three nonce modes with a live Go signer, including rounds with additive tweaks. | [Sessions](src/musig2.rs), [Go peer](interop/peer.go), [negative cases](tests/interop.rs) |
 | Adaptors | Compare the derived secret point in projective coordinates with constant-time equality. Reject a mismatched secret, changed commitment or zero underlying nonce. Verify the pre-signature and completion. | [Adaptor code](src/adaptor.rs), [tests](tests/support/adaptor.rs) |
 | Secret handling | Combined zero and range validation into one validity decision. Keep key storage, auxiliary masks and nonce material in zeroizing wrappers. Test optimized code with marked secrets, including unreleased responses during self-checks. | [Security boundaries](SECURITY.md), [test driver](scripts/ct/run.rs) |
-| Performance | Use RustCrypto's fixed-base table, joint multiplication in share checks and the known unit weight of the second participant. Keep signing self-checks and the selected challenge width. | [Benchmarks](BENCHMARKS.md), [table model](lean/Generator.lean) |
+| Performance | Cache each public key on first use. Offer a per-key table for repeated Schnorr equations. Retain full-width responses and share checks. Use the shorter challenge schedule only on drafts 5 and 6. | [Benchmarks](BENCHMARKS.md), [generator](lean/Generator.lean), [challenge tables](lean/Verifier.lean) |
 
 ## Decisions from the Delving discussion
 

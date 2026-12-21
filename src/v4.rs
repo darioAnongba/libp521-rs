@@ -15,4 +15,4 @@ fn restore(raw: &Signature) -> Option<[u8; 132]> {
 // Compile the same protocol with distinct key, roster and session types.
 #[path = "protocol.rs"]
 pub(crate) mod protocol;
-pub use protocol::{PublicKey, SigningKey, adaptor, batch, hd, musig2};
+pub use protocol::{PublicKey, SigningKey, Verifier, adaptor, batch, hd, musig2};

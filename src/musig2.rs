@@ -4,7 +4,7 @@
 //! aggregate key and message before signing. Never fork or snapshot a
 //! live reservation or session.
 use super::{
-    Error, Point, PublicKey, Result, Scalar, SigningKey, challenge, checked,
+    Error, Point, PublicKey, Result, Scalar, SigningKey, Verifier, challenge, checked,
     transcript::{draw, expand, scalar},
 };
 use p521::elliptic_curve::ops::LinearCombination;
@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 pub struct Roster {
     members: Vec<(PublicKey, Scalar)>,
     list: [u8; 64],
-    key: PublicKey,
+    verifier: Verifier,
     tweak: Scalar,
 }
 
@@ -145,7 +145,7 @@ impl Roster {
         Ok(Self {
             members,
             list,
-            key: PublicKey::finite(sum)?,
+            verifier: Verifier::new(PublicKey::finite(sum)?),
             tweak: Scalar::ZERO,
         })
     }
@@ -168,7 +168,9 @@ impl Roster {
     pub fn with_tweaks(mut self, tweaks: &[[u8; 66]]) -> Result<Self> {
         for bytes in tweaks {
             let t = scalar(bytes)?;
-            self.key = PublicKey::finite(self.key.point() + super::generator_mul(&t))?;
+            self.verifier = Verifier::new(PublicKey::finite(
+                self.public_key().point() + super::generator_mul(&t),
+            )?);
             self.tweak += t;
         }
         Ok(self)
@@ -176,7 +178,13 @@ impl Roster {
 
     /// Verification key for the final signature.
     pub fn public_key(&self) -> PublicKey {
-        self.key
+        self.verifier.key
+    }
+
+    /// Precompute the aggregate key's table for repeated final signature
+    /// checks. Applying a tweak discards the previous table.
+    pub fn prepare_verifier(&self) -> &Verifier {
+        self.verifier.prepare()
     }
 
     /// Generate fresh nonces with OS randomness. Never restore a live
@@ -207,7 +215,7 @@ impl Roster {
         let index = self.index(p)?;
         let secret = signer.to_bytes();
         let pk = p.to_bytes();
-        let q = self.key.to_bytes();
+        let q = self.public_key().to_bytes();
         let pair = match msg {
             Some(m) => Reservation::derive(
                 signer,
@@ -260,7 +268,7 @@ impl Roster {
             sum += s;
         }
         // Individual shares cover the original roster. Correct the sum once.
-        checked(self.key, msg, round.r, sum + round.e * self.tweak)
+        checked(&self.verifier, msg, round.r, sum + round.e * self.tweak)
     }
 }
 
@@ -293,7 +301,7 @@ impl Round {
             &[
                 &PublicKey::finite(u)?.to_bytes(),
                 &PublicKey::finite(v)?.to_bytes(),
-                &roster.key.to_bytes(),
+                &roster.public_key().to_bytes(),
                 msg,
             ],
         );
@@ -302,7 +310,7 @@ impl Round {
             pairs,
             b,
             r,
-            e: challenge(r, roster.key, msg),
+            e: challenge(r, roster.public_key(), msg),
         })
     }
     fn verify(&self, roster: &Roster, i: usize, s: Scalar) -> Result<()> {
@@ -384,12 +392,17 @@ fn check_session(first: u8, expected: &str) {
     });
     let roster = Roster::new(&keys.each_ref().map(SigningKey::public_key)).unwrap();
     let roster = if first == 12 {
+        // A prepared aggregate must never survive a change of key.
+        roster.prepare_verifier();
         roster
             .with_tweaks(&[7, 11].map(|n| Scalar::from(n as u64).to_bytes().into()))
             .unwrap()
     } else {
         roster
     };
+    if first == 10 {
+        roster.prepare_verifier();
+    }
     let msg = number(1);
     let sessions = [0, 1].map(|i| {
         let seed = number(first + i as u8);
@@ -405,7 +418,7 @@ fn check_session(first: u8, expected: &str) {
     let sig = roster.combine(&msg, &pairs, &shares).unwrap();
     let mut actual = String::new();
     for (name, data) in [
-        ("aggregate", &roster.key.to_bytes()[..]),
+        ("aggregate", &roster.public_key().to_bytes()[..]),
         ("nonceA", &pairs[0]),
         ("nonceB", &pairs[1]),
         ("shareA", &shares[0]),

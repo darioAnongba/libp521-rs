@@ -35,6 +35,20 @@ Fixed-base multiplication uses RustCrypto's precomputed generator tables.
 The table scan selects entries conditionally. Its [Lean model](lean/Generator.lean)
 assumes constant-time selection and correct table initialization.
 
+Each signing key caches only its normalized public key and, on request,
+a table of public multiples. The optional table is owned by one verifier.
+No global cache grows with the set of untrusted keys. Preparing an aggregate
+key accelerates only the final signature check. A tweak replaces the verifier.
+Every partial response is still verified before release and combination.
+
+[Challenge multiplication](src/verifier.rs) uses RustCrypto's signed radix-16
+recoding and scans all eight multiples in each selected row. The draft and
+explicit preparation choose the schedule. The 65-digit path covers only
+the 256-bit challenges of drafts 5 and 6, including their carry. Responses,
+binding factors and weighted challenges retain full-width multiplication.
+The [Lean model](lean/Verifier.lean) proves the scalar identity and logical
+read order under the same assumptions as the generator model.
+
 Run `scripts/check-ct.sh` on Linux with Valgrind, its headers and a C compiler.
 The test-only driver first requires Memcheck to catch both an intentional
 secret-dependent branch and a secret-indexed memory read.
@@ -55,7 +69,10 @@ or last auxiliary byte and checks the response of both signing paths.
 It also exercises self-verification's parser and equation with a marked
 response of zero, the group order minus one and the group order. Only
 the last input must fail scalar parsing. The first two fail the equation
-for the selected synthetic signature.
+for the selected synthetic signature. Both the direct and prepared verifiers
+check these boundaries. The driver also marks message bytes to exercise
+challenge selection on both paths and keeps responses marked during prepared
+Schnorr, adaptor and aggregate self-checks.
 
 For private HD envelopes the driver marks the 64-byte chain code and
 66-byte scalar independently, together and neither. It checks the shadow

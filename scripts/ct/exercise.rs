@@ -67,6 +67,7 @@ fn response_boundaries() {
     let key = SigningKey::from_bytes(&[1; 66]).unwrap();
     let msg = b"response bounds";
     let sig = key.sign(msg, &[0; 32]).unwrap();
+    let verifier = key.prepare_verifier();
     let last: [u8; 66] = (-Scalar::ONE).to_bytes().into();
     let mut order = last;
     order[65] += 1;
@@ -85,7 +86,9 @@ fn response_boundaries() {
         }
         candidate[n - 65..].copy_from_slice(&response[1..]);
         check_signature(&candidate);
-        assert_eq!(key.public_key().verify(msg, &candidate), Err(expected));
+        let expected = Err(expected);
+        assert_eq!(verifier.verify(msg, &candidate), expected);
+        assert_eq!(key.public_key().verify(msg, &candidate), expected);
     }
 }
 
@@ -154,6 +157,15 @@ pub(super) fn run() {
         let sig = signer.sign(&msg, &aux).unwrap();
         check_signature(&sig);
         pk.verify(&msg, &sig).unwrap();
+        // Mark the message to exercise challenge selection independent
+        // of the marked response. Preparation uses only a released point.
+        let marked_msg = private(msg);
+        pk.verify(&marked_msg, &sig).unwrap();
+        let verifier = signer.prepare_verifier();
+        verifier.verify(&marked_msg, &sig).unwrap();
+        let repeated = signer.sign(&marked_msg, &aux).unwrap();
+        check_signature(&repeated);
+        verifier.verify(&marked_msg, &repeated).unwrap();
 
         let mut dedicated = [0; 66];
         dedicated[65] = 3;
@@ -205,6 +217,7 @@ pub(super) fn run() {
         }
         let shares = sessions.map(|s| s.sign(&pairs).unwrap());
         shares.iter().for_each(check_scalar);
+        roster.prepare_verifier();
         check_signature(&roster.combine(&msg, &pairs, &shares).unwrap());
     }
 }
