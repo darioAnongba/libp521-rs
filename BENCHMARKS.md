@@ -2,33 +2,98 @@
 
 ## Rust and C on draft 4
 
-We compared [libp521-rs at 84a36ca](https://github.com/darioAnongba/libp521-rs/tree/84a36ca)
-with [rbitcoin-org/libsecp521r1 at 97dcedb](https://github.com/rbitcoin-org/libsecp521r1/tree/97dcedb26a5000517dc387377a9b2e845e0317d5/p521).
-Both implement the packed 66-byte key and 132-byte Schnorr signature
-format in draft 4. The C pin targets that draft. The Rust crate also
-exposes separate draft 5 and 6 APIs. The C library offers a broader set
-of curve operations, including ECDSA and ECDH.
+We ran [libp521-rs at 4d67e43](https://github.com/darioAnongba/libp521-rs/tree/4d67e43)
+beside [Rearden's libsecp521r1 at 97dcedb](https://github.com/rbitcoin-org/libsecp521r1/tree/97dcedb26a5000517dc387377a9b2e845e0317d5/p521).
+Both use the packed 66-byte key and 132-byte signature. We also reran
+[the previous Rust version](https://github.com/darioAnongba/libp521-rs/tree/6dafa63)
+on the same runner. Times are microseconds per call. Lower is better.
 
-| Operation | Rust µs | C µs | Rust / C |
+| Operation | Rust before | Rust now | Rust prepared | C |
+| --- | ---: | ---: | ---: | ---: |
+| adaptor/pre-sign | 1210.92 | 1027.07 | 562.91 | 297.28 |
+| hd/node-hardened-private | 188.98 | 2.85 | — | 105.51 |
+| hd/node-normal-private | 189.00 | 2.93 | — | 105.52 |
+| hd/node-normal-public | 190.56 | 190.93 | — | 227.11 |
+| musig2/two-party-round | 8509.07 | 8156.89 | 7668.33 | 3112.20 |
+| schnorr/sign+self-verify | 1233.29 | 1047.25 | 576.62 | 288.49 |
+| schnorr/verify | 859.59 | 856.25 | 383.21 | 177.96 |
+
+The ordinary Rust column reuses key objects. The prepared column also
+calls `prepare_verifier()` once outside the timer, on the signing key
+or aggregate roster. HD derivation does not use this table.
+
+With a prepared draft 4 key, signing and verification took 53% and 55%
+less time than in the previous Rust version. They still took 2.00× and
+2.15× as long as C. Without preparation, reusing the key saved 15% on
+signing and made little difference to verification. Preparing a roster
+and reusing the signers saved about 10% on a full MuSig2 round.
+
+The C column comes from the run beside the new Rust version. All seven
+C medians were within 0.1% of their respective baseline run values.
+For the earlier Apple M4 Pro comparison see the
+[historical results](https://github.com/darioAnongba/libp521-rs/blob/6dafa63/BENCHMARKS.md).
+Keep the two machines' absolute timings separate.
+
+### Where the time goes
+
+- **Schnorr verification** checks `sG = R + eP`. The [RustCrypto variable-base
+  product](https://docs.rs/primeorder/0.14.0/src/primeorder/projective.rs.html)
+  for `eP` took 632.97 µs in isolation, versus 158.62 µs for
+  the generator product and 28.56 µs to decode a point. These separate
+  measurements use synthetic scalars and do not sum exactly to the wallet
+  call. The direct draft 4 path still does both products.
+- **The C verifier** uses [Antipa half-GCD](https://github.com/rbitcoin-org/libsecp521r1/blob/97dcedb26a5000517dc387377a9b2e845e0317d5/p521/src/p521_impl.h#L924-L960)
+  and a [joint multiplication](https://github.com/rbitcoin-org/libsecp521r1/blob/97dcedb26a5000517dc387377a9b2e845e0317d5/p521/src/ecmult_impl.h#L399-L450).
+  Its fast path shares up to 262 doubling steps across the terms. It also
+  uses mixed additions and tables for two halves of the generator scalar.
+  The [C signer](https://github.com/rbitcoin-org/libsecp521r1/blob/97dcedb26a5000517dc387377a9b2e845e0317d5/p521/src/modules/schnorrsig/main_impl.h#L65-L84)
+  marks the candidate signature public before this check. Rust keeps the
+  response marked private through verification in its [secret-flow
+  tests](SECURITY.md#secret-dependent-control-flow).
+- **The prepared Rust verifier** stores multiples of a single public key.
+  Its [draft 4 schedule](src/verifier.rs) processes 19 rows in seven columns,
+  with 24 doublings per challenge after setup. It scans every row slot
+  even for a zero digit. The same code uses 13 rows and five columns in
+  drafts 5 and 6. Each response still uses RustCrypto's full-width
+  generator table. No signing check is skipped.
+- **Signing and HD** previously recomputed the signer's public key for
+  every call. Rust now keeps the point from first use. C signing starts
+  with a keypair while [C private derivation](https://github.com/rbitcoin-org/libsecp521r1/blob/97dcedb26a5000517dc387377a9b2e845e0317d5/p521/src/modules/hd/main_impl.h#L156-L189)
+  computes the parent point for each fingerprint. A fresh Rust node took
+  189.36 µs for the first normal private child. A fresh signer took
+  1239.36 µs to sign and check. The repeated-parent speedup applies
+  to siblings. A path through distinct parents pays the first-use cost
+  at each level.
+- **MuSig2** benefits less. Each signer still processes fresh nonce pairs
+  and verifies a share. The combiner rechecks both shares. Only the final
+  signature check uses the prepared aggregate table.
+
+### Cost of preparing a verifier
+
+| Draft | Prepare once | Verify directly | Verify prepared |
 | --- | ---: | ---: | ---: |
-| adaptor/pre-sign | 455.26 | 112.65 | 4.04× |
-| hd/node-hardened-private | 75.49 | 34.65 | 2.18× |
-| hd/node-normal-private | 75.38 | 34.66 | 2.17× |
-| hd/node-normal-public | 76.27 | 91.68 | 0.83× |
-| musig2/two-party-round | 3238.65 | 1229.12 | 2.63× |
-| schnorr/sign+self-verify | 463.40 | 108.34 | 4.28× |
-| schnorr/verify | 312.18 | 71.74 | 4.35× |
+| v4 | 617.08 | 861.82 | 387.14 |
+| v5 | 324.36 | 529.42 | 295.59 |
+| v6 | 324.47 | 526.17 | 293.49 |
 
-C took less time on six of seven workloads, including Schnorr verification
-(71.74 µs against 312.18 µs) and the two-party MuSig2 round (1.23 ms
-against 3.24 ms). Rust used about 17% less time for public HD derivation.
+The table payload is about 32 KiB per prepared draft 4 key and 22 KiB
+for either short draft on this host. At these medians, the second
+verification under the same key pays for preparation in every draft.
+For example, two direct draft 4 checks cost 1,723.64 µs, versus
+617.08 + 2 × 387.14 = 1,391.36 µs with preparation.
 
-Times are medians in microseconds per operation. A ratio above 1 means
-Rust took longer. The host was an Apple M4 Pro running macOS 26.6.2
-on arm64. Rust used rustc 1.99.0, the default Cargo bench profile and
-RustCrypto p521 0.14.1. C used Apple Clang 21.0.0 with the library's
-default `-O2` and window size 13. These are warm API calls on one host.
-Elapsed time alone says nothing about timing safety.
+For drafts 5 and 6, even direct verification processes only 65 signed
+digits for the 256-bit challenge, including its carry. The C pin only
+implements draft 4.
+
+### Measurement conditions
+
+The [benchmark run](https://github.com/darioAnongba/libp521-rs/actions/runs/50797997643)
+used one Ubuntu 24.04 x86-64 runner with an Intel Xeon Platinum 8370C at 2.80 GHz. Rust used
+rustc 1.100.1, the default Cargo bench profile and RustCrypto p521 0.14.1.
+C used GCC 13.3.0 with the library's default `-O2` and window size 13.
+All measurements use warm generator tables. These results describe
+wallet API calls on one host. They do not establish timing safety.
 
 ### What the calls include
 
@@ -40,7 +105,7 @@ and all three child envelopes. Each side verifies the other's single and
 two-party signatures and rejects a changed response.
 
 - **Signing and verification** use the same prebuilt key objects throughout.
-  C stores the public key in the keypair. Rust computes it inside signing.
+  C stores the public key in the keypair. Rust keeps it after first use.
   Both verify before returning a signature or pre-signature. Verification
   starts with a parsed public key and 132 signature bytes.
 - **HD derivation** includes parent metadata and serialization of the
@@ -58,16 +123,26 @@ comparison omits that workload.
 
 ### Reproduce the C comparison
 
-Follow the [checkout instructions](CONTRIBUTING.md#c-interoperability-and-benchmarks)
+Run [Wallet benchmarks](.github/workflows/benchmarks.yml) with baseline
+`6dafa633ee2443c32ba4ad507c29d915f7c1527f` to compare revisions on one runner.
+For a local run, follow the [checkout instructions](CONTRIBUTING.md#c-interoperability-and-benchmarks)
 and run `scripts/compare-c.py ../libsecp521r1`. Each pass uses one Criterion
 binary with the C library linked only for this benchmark. The second pass
-reverses the order within each pair. Each implementation gets a one-second
+reverses the Rust and C positions, keeping prepared Rust in the middle
+where available. Each implementation gets a one-second
 warmup and 30 samples with a three-second measurement target per pass.
 The script divides each sample's duration by its iteration count, takes
-the median of all 60 samples and computes ratios before rounding. CI uses
-`--test` for correctness without timing thresholds.
+the median of all 60 samples and computes ratios before rounding. The
+earlier run used the same protocol with only the two original columns.
+CI uses `--test` for correctness without timing thresholds.
 
-## Rust and Go on draft 4
+For the separate [component measurements](benches/verification.rs), run
+the `verification` command in [Contributing](CONTRIBUTING.md#local-checks).
+These are medians of 30 samples in a single pass. The first-use cases
+exclude master seed expansion and use a fresh node for each iteration.
+The preparation case starts with an already derived public key.
+
+## Historical Rust and Go comparison on draft 4
 
 One local comparison on an Apple M4 Pro (macOS, arm64) with rustc 1.99.0,
 RustCrypto p521 0.14.1 and Go 1.26.1, using the [same draft 4 profile](https://github.com/Roasbeef/libp521/tree/848ce8e45789d1e3e310203b5d0944752354abce).
