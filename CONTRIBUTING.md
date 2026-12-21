@@ -38,7 +38,12 @@ scripts/compare-c.py ../libsecp521r1 --go ../libp521-v4
 ```
 
 The `--test` command cross-checks the synthetic outputs and exercises each
-call once. The second command also collects timings. Omit `--go` and its path
+call once. HD checks include a cold private child, every private node along
+`m/84'/0'/0'/0/42` and all 100 public envelopes from private siblings
+0 through 99. Keep seed expansion outside the timer. Never reuse a Rust
+parent point in the cold or path workloads.
+
+The second command also collects timings. Omit `--go` and its path
 for the Rust and C comparison alone. Use an idle host and record CPU, draft,
 compilers and build flags. Only the temporary benchmark package links C.
 The [Go adapter](interop/wallet_test.go) runs inside a temporary copy of the

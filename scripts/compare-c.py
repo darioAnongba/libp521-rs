@@ -14,6 +14,12 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 GO_PIN = "e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14"
 PIN = "97dcedb26a5000517dc387377a9b2e845e0317d5"
+PAIRED = {
+    "schnorr/sign+self-verify", "schnorr/verify", "adaptor/pre-sign", "musig2/two-party-round",
+    "hd/node-normal-private", "hd/node-hardened-private", "hd/node-normal-public",
+    "hd/cold-private", "hd/path-5", "hd/siblings-100",
+}
+THREE_WAY = PAIRED | {"batch/verify-8"}
 
 
 def output(cwd, *args):
@@ -56,7 +62,7 @@ def go_samples(binary, env, test=False):
     pattern = r"^BenchmarkWallet/(\S+)\s+\d+\s+([\d.]+) ns/op"
     for name, ns in re.findall(pattern, run.stdout, re.MULTILINE):
         rows.setdefault(name, []).append(float(ns) / 1000)
-    if len(rows) != 8 or any(len(v) != count for v in rows.values()):
+    if rows.keys() != THREE_WAY or any(len(v) != count for v in rows.values()):
         raise SystemExit("Incomplete Go samples")
     return rows
 
@@ -104,7 +110,7 @@ def samples(home, go=None):
         ]
     if go is not None and rows.keys() != go.keys():
         raise SystemExit(f"Unmatched workloads: {rows.keys() ^ go.keys()}")
-    if len(rows) != (8 if go is not None else 7):
+    if rows.keys() != (THREE_WAY if go is not None else PAIRED):
         raise SystemExit(f"Incomplete Criterion results in {home}")
     for name, results in rows.items():
         expected = {"rust", "c"} if name.startswith("hd/") else {"rust", "prepared", "c"}

@@ -1,5 +1,5 @@
 // Compiled only by scripts/compare-c.py in a temporary package.
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Bencher, Criterion, criterion_group, criterion_main};
 use p521_bitcoin::v4::{
     Signature, SigningKey,
     adaptor::AdaptorSecret,
@@ -8,6 +8,11 @@ use p521_bitcoin::v4::{
     musig2::Roster,
 };
 use std::{ffi::c_int, hint::black_box};
+
+type Envelope = [u8; 146];
+const COLD: [u32; 1] = [42];
+const PATH: [u32; 5] = [HARDENED + 84, HARDENED, HARDENED, 0, 42];
+const SIBLINGS: usize = 100;
 
 // All calls below run synchronously on the single Criterion driver
 // thread between setup and close. The C fixture never retains a pointer
@@ -21,36 +26,87 @@ unsafe extern "C" {
     fn wallet_presign(out: &mut Signature) -> c_int;
     fn wallet_private(out: &mut [u8; 146], index: u32) -> c_int;
     fn wallet_public(out: &mut [u8; 146], index: u32) -> c_int;
+    fn wallet_path(out: *mut Envelope, indices: *const u32, count: usize) -> c_int;
+    fn wallet_siblings(out: *mut Envelope, count: u32) -> c_int;
     fn wallet_round(out: &mut Signature, random: &mut [u8; 64]) -> c_int;
 }
 
-fn pair<R, C>(
+fn fresh() -> Node<SigningKey> {
+    Node::master(&[42; 32]).unwrap()
+}
+
+fn walk<const N: usize>(mut parent: Node<SigningKey>, indices: &[u32; N]) -> [Envelope; N] {
+    indices.map(|index| {
+        parent = parent.child(index).unwrap();
+        *parent.to_private()
+    })
+}
+
+fn c_walk<const N: usize>(indices: &[u32; N]) -> [Envelope; N] {
+    let mut out = [[0; 146]; N];
+    // SAFETY: both buffers contain N elements and live through this call.
+    assert_eq!(
+        unsafe { wallet_path(out.as_mut_ptr(), indices.as_ptr(), N) },
+        1
+    );
+    out
+}
+
+fn c_siblings() -> [Envelope; SIBLINGS] {
+    let mut out = [[0; 146]; SIBLINGS];
+    // SAFETY: the output holds exactly one envelope per index.
+    assert_eq!(
+        unsafe { wallet_siblings(out.as_mut_ptr(), SIBLINGS as u32) },
+        1
+    );
+    out
+}
+
+fn pair(
     c: &mut Criterion,
     name: &str,
-    mut rust: impl FnMut() -> R,
-    mut native: impl FnMut() -> C,
-    prepared: Option<&mut dyn FnMut() -> R>,
+    mut rust: impl FnMut(&mut Bencher),
+    mut native: impl FnMut(&mut Bencher),
+    prepared: Option<&mut dyn FnMut(&mut Bencher)>,
 ) {
     let mut g = c.benchmark_group(name);
     let reverse = std::env::var_os("P521_C_FIRST").is_some();
     if reverse {
-        g.bench_function("c", |b| b.iter(&mut native));
+        g.bench_function("c", &mut native);
     } else {
-        g.bench_function("rust", |b| b.iter(&mut rust));
+        g.bench_function("rust", &mut rust);
     }
     if let Some(prepared) = prepared {
-        g.bench_function("prepared", |b| b.iter(&mut *prepared));
+        g.bench_function("prepared", prepared);
     }
     if reverse {
-        g.bench_function("rust", |b| b.iter(&mut rust));
+        g.bench_function("rust", &mut rust);
     } else {
-        g.bench_function("c", |b| b.iter(&mut native));
+        g.bench_function("c", &mut native);
     }
     g.finish();
 }
 
+fn path_bench<const N: usize>(c: &mut Criterion, name: &str, indices: &[u32; N]) {
+    // Reset Rust's public-key cache without timing master seed expansion.
+    // C and Go copy an uncached private root and never retain a point.
+    pair(
+        c,
+        name,
+        |b| {
+            b.iter_batched(
+                fresh,
+                |root| walk(root, black_box(indices)),
+                BatchSize::SmallInput,
+            )
+        },
+        |b| b.iter(|| c_walk(black_box(indices))),
+        None,
+    );
+}
+
 fn wallets(c: &mut Criterion) {
-    let root = Node::<SigningKey>::master(&[42; 32]).unwrap();
+    let root = fresh();
     let public = root.neuter();
     let other = root.child(1).unwrap();
     let key = &root.extended().key;
@@ -94,6 +150,14 @@ fn wallets(c: &mut Criterion) {
         assert_eq!(unsafe { wallet_public(&mut out, black_box(42)) }, 1);
         out
     };
+    let siblings = || -> [Envelope; SIBLINGS] {
+        std::array::from_fn(|i| {
+            root.child(black_box(i as u32))
+                .unwrap()
+                .neuter()
+                .to_public()
+        })
+    };
     let round = |roster: &Roster| {
         let sessions = [key, second].map(|k| roster.start(k, msg).unwrap());
         let pairs = sessions.each_ref().map(|s| s.public_nonce());
@@ -122,8 +186,16 @@ fn wallets(c: &mut Criterion) {
             "private child mismatch"
         );
     }
-    let mut prepared_sign = || prepared.sign(black_box(&msg), &aux).unwrap();
-    let mut prepared_presign = || {
+    let cold = walk(fresh(), &COLD);
+    let path = walk(fresh(), &PATH);
+    let children = siblings();
+    assert!(cold[0] == *private(42), "warm and cold children differ");
+    assert!(cold == c_walk(&COLD), "cold child mismatch");
+    assert!(path == c_walk(&PATH), "private path mismatch");
+    assert!(children == c_siblings(), "public siblings mismatch");
+    assert!(children[42] == derive(), "watch-only child mismatch");
+    let prepared_sign = || prepared.sign(black_box(&msg), &aux).unwrap();
+    let prepared_presign = || {
         prepared
             .pre_sign(black_box(&msg), t, &aux)
             .unwrap()
@@ -148,9 +220,9 @@ fn wallets(c: &mut Criterion) {
     }
 
     let go_record = std::env::var_os("P521_GO_RECORD");
-    if let Some(path) = &go_record {
+    if let Some(record_path) = &go_record {
         // TestWallet writes these fields in order using only synthetic inputs.
-        let record = std::fs::read(path).unwrap();
+        let record = std::fs::read(record_path).unwrap();
         let mut rest = record.as_slice();
         for field in [
             sig.as_slice(),
@@ -158,6 +230,9 @@ fn wallets(c: &mut Criterion) {
             &*private(42),
             &*private(HARDENED + 42),
             &derive(),
+            cold.as_flattened(),
+            path.as_flattened(),
+            children.as_flattened(),
         ] {
             rest = rest.strip_prefix(field).expect("Go wallet output mismatch");
         }
@@ -170,45 +245,60 @@ fn wallets(c: &mut Criterion) {
     pair(
         c,
         "schnorr/sign+self-verify",
-        sign,
-        c_sign,
-        Some(&mut prepared_sign),
+        |b| b.iter(sign),
+        |b| b.iter(c_sign),
+        Some(&mut |b| b.iter(prepared_sign)),
     );
     pair(
         c,
         "schnorr/verify",
-        || pk.verify(&msg, black_box(&sig)).unwrap(),
-        || assert_eq!(unsafe { wallet_verify(black_box(&sig), 0) }, 1),
-        Some(&mut || verifier.verify(&msg, black_box(&sig)).unwrap()),
+        |b| b.iter(|| pk.verify(&msg, black_box(&sig)).unwrap()),
+        |b| b.iter(|| assert_eq!(unsafe { wallet_verify(black_box(&sig), 0) }, 1)),
+        Some(&mut |b| b.iter(|| verifier.verify(&msg, black_box(&sig)).unwrap())),
     );
     pair(
         c,
         "adaptor/pre-sign",
-        presign,
-        c_presign,
-        Some(&mut prepared_presign),
+        |b| b.iter(presign),
+        |b| b.iter(c_presign),
+        Some(&mut |b| b.iter(prepared_presign)),
     );
     pair(
         c,
         "hd/node-normal-private",
-        || private(42),
-        || c_private(42),
+        |b| b.iter(|| private(42)),
+        |b| b.iter(|| c_private(42)),
         None,
     );
     pair(
         c,
         "hd/node-hardened-private",
-        || private(HARDENED + 42),
-        || c_private(HARDENED + 42),
+        |b| b.iter(|| private(HARDENED + 42)),
+        |b| b.iter(|| c_private(HARDENED + 42)),
         None,
     );
-    pair(c, "hd/node-normal-public", derive, c_derive, None);
+    pair(
+        c,
+        "hd/node-normal-public",
+        |b| b.iter(derive),
+        |b| b.iter(c_derive),
+        None,
+    );
+    path_bench(c, "hd/cold-private", &COLD);
+    path_bench(c, "hd/path-5", &PATH);
+    pair(
+        c,
+        "hd/siblings-100",
+        |b| b.iter(siblings),
+        |b| b.iter(c_siblings),
+        None,
+    );
     pair(
         c,
         "musig2/two-party-round",
-        || round(&roster),
-        c_round,
-        Some(&mut || round(&prepared_roster)),
+        |b| b.iter(|| round(&roster)),
+        |b| b.iter(c_round),
+        Some(&mut |b| b.iter(|| round(&prepared_roster))),
     );
     unsafe { wallet_close() };
 

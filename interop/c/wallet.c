@@ -69,6 +69,31 @@ int wallet_public(unsigned char out[146], uint32_t index) {
     return secp521r1_hd_xpub_serialize(ctx, out, &child);
 }
 
+/* An xpriv contains only the serialized private node. Copying the root
+ * starts a fresh walk with no cached point or fingerprint. */
+int wallet_path(unsigned char out[][146], const uint32_t *indices, size_t count) {
+    secp521r1_hd_xpriv parent = root, child;
+    size_t i;
+    for (i = 0; i < count; i++) {
+        CHECK(secp521r1_hd_derive_priv(ctx, &child, &parent, indices[i]));
+        CHECK(secp521r1_hd_xpriv_serialize(ctx, out[i], &child));
+        parent = child;
+    }
+    return 1;
+}
+
+int wallet_siblings(unsigned char out[][146], uint32_t count) {
+    secp521r1_hd_xpriv child;
+    secp521r1_hd_xpub public_child;
+    uint32_t i;
+    for (i = 0; i < count; i++) {
+        CHECK(secp521r1_hd_derive_priv(ctx, &child, &root, i));
+        CHECK(secp521r1_hd_xpub_from_xpriv(ctx, &public_child, &child));
+        CHECK(secp521r1_hd_xpub_serialize(ctx, out[i], &public_child));
+    }
+    return 1;
+}
+
 /* Each signer and the combiner process the same two serialized pairs
  * independently, as they do in the Rust API. */
 static int process(secp521r1_musig_session *session, secp521r1_musig_pubnonce pairs[2],
