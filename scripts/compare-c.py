@@ -1,21 +1,64 @@
 #!/usr/bin/env python3
-"""Compare draft 4 with a pinned C library in the same Criterion binary."""
+"""Compare draft 4 Rust and C wallet calls, optionally including Go on the same host."""
 
 import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 from statistics import median
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+GO_PIN = "e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14"
 PIN = "97dcedb26a5000517dc387377a9b2e845e0317d5"
 
 
 def output(cwd, *args):
     return subprocess.check_output(args, cwd=cwd, text=True).strip()
+
+
+def check_pin(ref, pin):
+    if (output(ref, "git", "rev-parse", "HEAD") != pin or
+            output(ref, "git", "status", "--porcelain", "--untracked-files=all")):
+        raise SystemExit(f"Expected clean checkout of {ref} at {pin}")
+
+
+def build_go(ref, tmp, env):
+    # Go permits the upstream hd/id helper only inside its module.
+    # Work on a disposable copy and leave the pinned checkout untouched.
+    module = tmp / "go"
+    shutil.copytree(ref, module, ignore=shutil.ignore_patterns(".git"))
+    bench = module / "walletbench"
+    bench.mkdir()
+    for name in ("peer.go", "bench_test.go", "wallet_test.go"):
+        shutil.copy(ROOT / "interop" / name, bench)
+    binary = tmp / "go-wallet"
+    env["GOWORK"] = "off"
+    env["P521_GO_RECORD"] = str(tmp / "wallet.bin")
+    subprocess.run(["go", "test", "-c", "-o", binary, "./walletbench"],
+                   cwd=module, env=env, check=True)
+    subprocess.run([binary, "-test.run=^TestWallet$"], cwd=tmp, env=env, check=True)
+    return binary
+
+
+def go_samples(binary, env, test=False):
+    count = 1 if test else 3
+    duration = "1x" if test else "1s"
+    run = subprocess.run([binary, "-test.run=^$", "-test.bench=^BenchmarkWallet$",
+                          "-test.cpu=1", f"-test.count={count}", f"-test.benchtime={duration}"],
+                         cwd=binary.parent, env=env, text=True, stdout=subprocess.PIPE)
+    print(run.stdout, flush=True)
+    run.check_returncode()
+    rows = {}
+    pattern = r"^BenchmarkWallet/(\S+)\s+\d+\s+([\d.]+) ns/op"
+    for name, ns in re.findall(pattern, run.stdout, re.MULTILINE):
+        rows.setdefault(name, []).append(float(ns) / 1000)
+    if len(rows) != 8 or any(len(v) != count for v in rows.values()):
+        raise SystemExit("Incomplete Go samples")
+    return rows
 
 
 def build(ref, tmp):
@@ -48,7 +91,7 @@ harness = false
     return binary
 
 
-def samples(home):
+def samples(home, go=None):
     rows = {}
     for path in home.glob("*/*/new/benchmark.json"):
         meta = json.loads(path.read_text())
@@ -59,18 +102,32 @@ def samples(home):
         rows.setdefault(op, {})[lang] = [
             ns / iters / 1000 for ns, iters in zip(data["times"], data["iters"])
         ]
-    if len(rows) != 7:
+    if go is not None and rows.keys() != go.keys():
+        raise SystemExit(f"Unmatched workloads: {rows.keys() ^ go.keys()}")
+    if len(rows) != (8 if go is not None else 7):
         raise SystemExit(f"Incomplete Criterion results in {home}")
     for name, results in rows.items():
         expected = {"rust", "c"} if name.startswith("hd/") else {"rust", "prepared", "c"}
+        if go is not None and name == "batch/verify-8":
+            expected = {"rust"}
         if set(results) != expected:
             raise SystemExit(f"Incomplete samples for {name} in {home}")
+        if go is not None:
+            results["go"] = go[name]
     return rows
 
 
 def report(first, second):
     if first.keys() != second.keys():
         raise SystemExit("Workloads changed between passes")
+    if "batch/verify-8" in first:
+        print("| Operation | Go µs | C µs | Rust µs | Prepared Rust µs |")
+        print("| --- | ---: | ---: | ---: | ---: |")
+        for name in sorted(first):
+            values = [f"{median(first[name][k] + second[name][k]):.2f}" if k in first[name] else "—"
+                      for k in ("go", "c", "rust", "prepared")]
+            print(f"| {name} | " + " | ".join(values) + " |")
+        return
     print("| Operation | Rust µs | Prepared µs | C µs | Rust / C | Prepared / C |")
     print("| --- | ---: | ---: | ---: | ---: | ---: |")
     for name in sorted(first):
@@ -85,28 +142,40 @@ def report(first, second):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path, help="clean libsecp521r1 checkout")
+    parser.add_argument("--go", type=Path, help="include a clean draft 4 libp521 checkout")
     parser.add_argument("--test", action="store_true", help="check outputs and run each call once")
     args = parser.parse_args()
     ref = args.reference.resolve()
-    if (output(ref, "git", "rev-parse", "HEAD") != PIN or
-            output(ref, "git", "status", "--porcelain", "--untracked-files=all")):
-        raise SystemExit(f"Expected clean libsecp521r1 at {PIN}")
+    check_pin(ref, PIN)
+    if args.go:
+        args.go = args.go.resolve()
+        check_pin(args.go, GO_PIN)
+        print(output(args.go, "go", "version"), flush=True)
     print(output(ROOT, "rustc", "-V"), output(ROOT, "cc", "--version").splitlines()[0], flush=True)
     with tempfile.TemporaryDirectory(prefix="p521-c-") as work:
         tmp = Path(work)
         binary = build(ref, tmp)
         env = os.environ.copy()
         env.pop("P521_C_FIRST", None)
-        if args.test:
+        env.pop("P521_GO_RECORD", None)
+        go = build_go(args.go, tmp, env) if args.go else None
+        if args.test or go:
+            # Match deterministic bytes and check the joint signatures
+            # before sampling any of the implementations.
             subprocess.run([binary, "--test"], cwd=tmp, check=True, env=env)
+        if args.test:
+            if go:
+                go_samples(go, env, test=True)
             return
+        before = go_samples(go, env) if go else None
         options = ["--bench", "--noplot", "--sample-size", "30",
                    "--warm-up-time", "1", "--measurement-time", "3"]
         for name in ("rust-first", "c-first"):
             env["CRITERION_HOME"] = str(tmp / name)
             subprocess.run([binary, *options], cwd=tmp, check=True, env=env)
             env["P521_C_FIRST"] = "1"
-        report(samples(tmp / "rust-first"), samples(tmp / "c-first"))
+        after = go_samples(go, env) if go else None
+        report(samples(tmp / "rust-first", before), samples(tmp / "c-first", after))
 
 
 if __name__ == "__main__":

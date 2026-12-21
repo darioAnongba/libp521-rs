@@ -140,8 +140,8 @@ See the [compatibility review](REVIEW.md) for scope and assumptions.
   an instrumented release build on Linux. Timing safety remains open.
 - [Rust and C](interop/c) compare draft 4 signatures and HD envelopes
   and verify each other's two-party MuSig2 signatures.
-- [Benchmarks](BENCHMARKS.md) compare wallet operations against
-  Rearden's C implementation and Roasbeef's Go implementation.
+- [Benchmarks](BENCHMARKS.md) compare Roasbeef's Go, Rearden's C and
+  both ordinary and prepared Rust wallet calls on the same draft 4 inputs.
 
 See [the setup instructions](CONTRIBUTING.md) for the pinned Go checkouts,
 Lean toolchain and local commands.

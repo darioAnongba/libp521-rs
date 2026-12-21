@@ -3,6 +3,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use p521_bitcoin::v4::{
     Signature, SigningKey,
     adaptor::AdaptorSecret,
+    batch::{self, Item},
     hd::{HARDENED, Node},
     musig2::Roster,
 };
@@ -146,6 +147,26 @@ fn wallets(c: &mut Criterion) {
         assert_eq!(unsafe { wallet_verify(&bad, joint) }, 0);
     }
 
+    let go_record = std::env::var_os("P521_GO_RECORD");
+    if let Some(path) = &go_record {
+        // TestWallet writes these fields in order using only synthetic inputs.
+        let record = std::fs::read(path).unwrap();
+        let mut rest = record.as_slice();
+        for field in [
+            sig.as_slice(),
+            &presign(),
+            &*private(42),
+            &*private(HARDENED + 42),
+            &derive(),
+        ] {
+            rest = rest.strip_prefix(field).expect("Go wallet output mismatch");
+        }
+        let joint: &Signature = rest.try_into().expect("wrong Go signature size");
+        roster.public_key().verify(&msg, joint).unwrap();
+        aggregate.verify(&msg, joint).unwrap();
+        assert_eq!(unsafe { wallet_verify(joint, 1) }, 1);
+    }
+
     pair(
         c,
         "schnorr/sign+self-verify",
@@ -190,6 +211,21 @@ fn wallets(c: &mut Criterion) {
         Some(&mut || round(&prepared_roster)),
     );
     unsafe { wallet_close() };
+
+    // There is no equivalent C call at this pin.
+    if go_record.is_some() {
+        let messages: [[u8; 32]; 8] = std::array::from_fn(|i| [i as u8; 32]);
+        let signatures = messages.each_ref().map(|m| key.sign(m, &aux).unwrap());
+        let items: [_; 8] = std::array::from_fn(|i| Item {
+            key: pk,
+            message: &messages[i],
+            signature: &signatures[i],
+        });
+        c.benchmark_group("batch/verify-8")
+            .bench_function("rust", |b| {
+                b.iter(|| batch::verify(black_box(&items)).unwrap())
+            });
+    }
 }
 
 criterion_group!(benches, wallets);

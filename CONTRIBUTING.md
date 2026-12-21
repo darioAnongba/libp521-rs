@@ -20,32 +20,34 @@ cargo bench --locked --bench protocols
 cargo bench --locked --bench verification -- --noplot --sample-size 30 --warm-up-time 1 --measurement-time 3
 ```
 
-Run `scripts/compare.py /path/to/libp521` with Python 3 and the historical
-draft 4 benchmark checkout at `848ce8e` to reproduce the
-[benchmark comparison](BENCHMARKS.md). Record CPU, compiler, build flags and draft.
-Signing includes self-verification. The two-party benchmark includes
-randomness and both signers, with roster construction outside the timer.
-
 ## C interoperability and benchmarks
 
-Use a C99 compiler (`cc`), GNU make, Python 3 and stable Rust. Start with
-an empty directory for the C checkout. From the Rust repo, run
+For the [three-way draft 4 comparison](BENCHMARKS.md), use Go 1.24 or newer,
+a C99 compiler (`cc`), GNU make, Python 3 and stable Rust. Use the pinned Go
+v4 worktree below or fetch both references into empty directories.
 
 ```sh
 git init ../libsecp521r1
 git -C ../libsecp521r1 fetch --depth=1 https://github.com/rbitcoin-org/libsecp521r1.git 97dcedb26a5000517dc387377a9b2e845e0317d5
 git -C ../libsecp521r1 checkout --detach FETCH_HEAD
-scripts/compare-c.py --test ../libsecp521r1
-scripts/compare-c.py ../libsecp521r1
+git init ../libp521-v4
+git -C ../libp521-v4 fetch --depth=1 https://github.com/Roasbeef/libp521.git e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14
+git -C ../libp521-v4 checkout --detach FETCH_HEAD
+scripts/compare-c.py --test ../libsecp521r1 --go ../libp521-v4
+scripts/compare-c.py ../libsecp521r1 --go ../libp521-v4
 ```
 
-The first command after checkout runs the cross-checks and exercises
-each operation once. Both ordinary and prepared Rust verifiers check C
-signatures. The second command also collects timings. Use an idle host
-and record both compiler versions and flags. The script builds a temporary
-benchmark package. C linkage is confined to that package. When updating
-the C pin, check the draft, argument sizes and verification steps in
-[the fixtures](interop/c) and update the workflow and benchmark notes.
+The `--test` command cross-checks the synthetic outputs and exercises each
+call once. The second command also collects timings. Omit `--go` and its path
+for the Rust and C comparison alone. Use an idle host and record CPU, draft,
+compilers and build flags. Only the temporary benchmark package links C.
+The [Go adapter](interop/wallet_test.go) runs inside a temporary copy of the
+Go module so it can use the pinned HD identifier function. Neither checkout
+is modified. Update the driver, both workflows and benchmark notes together
+when changing a pin.
+
+The historical `scripts/compare.py /path/to/libp521` uses Go at `848ce8e`
+and measures bare HD derivation. Its HD rows cover different work.
 
 Use the `verification` benchmark above to measure key setup separately.
 It includes point operations, first use of a fresh private node and direct
@@ -54,9 +56,10 @@ keep the compiler, CPU and Cargo profile fixed. Do not include setup in
 only one side of a comparison.
 
 The manual [Wallet benchmarks workflow](.github/workflows/benchmarks.yml)
-runs the C comparison and verification measurements on a single Linux
-runner. Optionally pass the full SHA of an ancestor with the same C
-pin to run it first. Both revisions must have `scripts/compare-c.py`.
+runs all three libraries and the separate verification measurements on
+one Linux runner. Optionally pass the full SHA of an ancestor with the
+same C pin to run a Rust and C baseline first. Both revisions must have
+`scripts/compare-c.py`.
 The run summary includes the medians. See the job log for the runner CPU
 and toolchain. Do not use the results as pass/fail thresholds.
 

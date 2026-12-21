@@ -24,11 +24,23 @@ jobs:
           ref: 97dcedb26a5000517dc387377a9b2e845e0317d5
           path: reference
           persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Roasbeef/libp521
+          ref: e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14
+          path: go-v4
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
       - name: Record runner and compilers
         run: |
           lscpu
           rustc -Vv
           cc --version
+          go version
+          git -C go-v4 rev-parse HEAD
           git -C reference rev-parse HEAD
       - name: Compare wallet calls on the same runner
         env:
@@ -36,10 +48,12 @@ jobs:
         run: |
           set -euo pipefail
           compare() {
-            export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$1"
-            echo "## $1" >> "$GITHUB_STEP_SUMMARY"
-            "$2/scripts/compare-c.py" reference | tee "$RUNNER_TEMP/$1.log"
-            grep '^|' "$RUNNER_TEMP/$1.log" >> "$GITHUB_STEP_SUMMARY"
+            local revision=$1 dir=$2
+            shift 2
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$revision"
+            echo "## $revision" >> "$GITHUB_STEP_SUMMARY"
+            "$dir/scripts/compare-c.py" reference "$@" | tee "$RUNNER_TEMP/$revision.log"
+            grep '^|' "$RUNNER_TEMP/$revision.log" >> "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
           }
           if [[ -n "$BASELINE" ]]; then
@@ -49,7 +63,7 @@ jobs:
             git archive "$BASELINE" | tar -x -C "$RUNNER_TEMP/baseline"
             compare "$BASELINE" "$RUNNER_TEMP/baseline"
           fi
-          compare "$GITHUB_SHA" .
+          compare "$GITHUB_SHA" . --go go-v4
       - name: Measure first use and preparation
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$GITHUB_SHA"
