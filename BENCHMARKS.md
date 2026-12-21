@@ -5,39 +5,49 @@
 Each table measures all three implementations on one machine. Entries are
 median **microseconds per call**. Lower is faster. A dash means the API
 has no equivalent or the prepared table does not apply. Batch timing is
-for eight signatures and MuSig2 timing is for a complete two-party round.
+for eight signatures. MuSig2, the five-level path and the 100 siblings
+each show the time for the whole operation.
 
 - [Go · Roasbeef/libp521](https://github.com/Roasbeef/libp521/tree/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14)
   at the draft 4 interoperability pin.
 - [C · rbitcoin-org/libsecp521r1](https://github.com/rbitcoin-org/libsecp521r1/tree/97dcedb26a5000517dc387377a9b2e845e0317d5/p521)
   at the same C pin as the earlier comparison.
-- [Rust · libp521-rs](https://github.com/darioAnongba/libp521-rs/tree/b1b86d89e73af3b1413f7a3cff25cc43153b343d)
+- [Rust · libp521-rs](https://github.com/darioAnongba/libp521-rs/tree/d94169d5f636612e6e3519b454e753c605a95214)
   with ordinary keys and with `prepare_verifier()` called before timing.
 
-Both machines gave the same ranking for each workload. **C** was
-fastest for Schnorr, adaptor pre-signing and MuSig2. **Go** was fastest
-for hardened private derivation. **Rust** was fastest for normal private
-and public derivation and for the two-library batch comparison.
+**Reusing a parent changes the ranking.** On Linux, Rust derived a normal
+private child in 2.18 µs with a cached parent point and 118.79 µs on
+first use. C took about 65 µs either way. C led on both machines for
+a cold child and the five-level path.
 
-For repeated Schnorr verification, prepared Rust took about half as long
-as ordinary Rust. Go took 3.09× as long as prepared Rust on Linux and
-4.03× as long on macOS. Prepared Rust took 1.95× and 1.91× as long as C,
-respectively.
+For **100 private siblings with public key export**, Rust took 12.8% less
+time than C on Linux and 3.3% more on the M4 Pro. Go took 2.67× and
+3.17× as long as Rust, respectively. The small gap on the Mac may vary
+between runs.
+
+On both machines C led for Schnorr, adaptor pre-signing and MuSig2.
+Prepared Rust roughly halved verification time compared with ordinary
+Rust. Go led for hardened private derivation with a reused parent.
+Rust led for warm normal private and public derivation and for the
+two-library batch comparison.
 
 ### Linux x86-64
 
-[GitHub runner and logs](https://github.com/darioAnongba/libp521-rs/actions/runs/50803770815) · AMD EPYC 9V74 · Ubuntu 24.04 · Go 1.26.11 · GCC 13.3.0 · rustc 1.100.1
+[GitHub runner and logs](https://github.com/darioAnongba/libp521-rs/actions/runs/50825518212) · AMD EPYC 9V45 96-Core Processor · Ubuntu 24.04 · Go 1.26.11 · GCC 13.3.0 · rustc 1.100.1
 
 | Operation | Go µs | C µs | Rust µs | Prepared Rust µs |
 | --- | ---: | ---: | ---: | ---: |
-| schnorr/sign+self-verify | 1465.17 | **280.30** | 953.91 | 528.96 |
-| schnorr/verify | 1088.36 | **180.43** | 772.28 | 352.26 |
-| adaptor/pre-sign | 1561.99 | **288.80** | 934.65 | 507.26 |
-| musig2/two-party-round | 13377.99 | **3120.07** | 7384.66 | 6959.61 |
-| batch/verify-8 | 6524.06 | — | **2183.44** | — |
-| hd/node-normal-private | 208.12 | 95.80 | **2.86** | — |
-| hd/node-hardened-private | **2.13** | 95.86 | 2.74 | — |
-| hd/node-normal-public | 292.02 | 231.46 | **176.55** | — |
+| schnorr/sign+self-verify | 1003.05 | **191.17** | 637.19 | 360.17 |
+| schnorr/verify | 755.34 | **124.26** | 513.28 | 242.40 |
+| adaptor/pre-sign | 1074.16 | **196.47** | 635.74 | 342.29 |
+| musig2/two-party-round | 9380.94 | **2130.71** | 4905.62 | 4677.39 |
+| batch/verify-8 | 4588.14 | — | **1457.94** | — |
+| hd/node-normal-private | 143.26 | 65.05 | **2.18** | — |
+| hd/node-hardened-private | **1.72** | 64.60 | 2.10 | — |
+| hd/node-normal-public | 198.17 | 156.28 | **120.39** | — |
+| hd/cold-private | 309.35 | **64.47** | 118.79 | — |
+| hd/path-5 | 1146.81 | **316.09** | 586.42 | — |
+| hd/siblings-100 | 31509.66 | 13513.20 | **11786.84** | — |
 
 ### macOS arm64
 
@@ -45,37 +55,31 @@ Apple M4 Pro · macOS 26.6.2 · Go 1.26.1 · Apple Clang 21.0.0 · rustc 1.99.0
 
 | Operation | Go µs | C µs | Rust µs | Prepared Rust µs |
 | --- | ---: | ---: | ---: | ---: |
-| schnorr/sign+self-verify | 817.63 | **112.47** | 402.97 | 230.01 |
-| schnorr/verify | 602.47 | **78.25** | 323.88 | 149.63 |
-| adaptor/pre-sign | 864.23 | **115.97** | 394.46 | 220.13 |
-| musig2/two-party-round | 7433.93 | **1272.76** | 3214.98 | 2988.34 |
-| batch/verify-8 | 3688.89 | — | **888.98** | — |
-| hd/node-normal-private | 115.67 | 35.83 | **1.64** | — |
-| hd/node-hardened-private | **0.98** | 35.89 | 1.56 | — |
-| hd/node-normal-public | 155.23 | 94.59 | **78.75** | — |
+| schnorr/sign+self-verify | 808.48 | **111.04** | 396.20 | 226.08 |
+| schnorr/verify | 606.01 | **74.29** | 323.72 | 150.33 |
+| adaptor/pre-sign | 852.92 | **115.35** | 391.07 | 220.33 |
+| musig2/two-party-round | 7299.14 | **1266.39** | 3275.75 | 3136.04 |
+| batch/verify-8 | 3638.76 | — | **887.08** | — |
+| hd/node-normal-private | 114.81 | 35.73 | **1.62** | — |
+| hd/node-hardened-private | **0.96** | 35.44 | 1.53 | — |
+| hd/node-normal-public | 153.49 | 108.89 | **78.76** | — |
+| hd/cold-private | 247.53 | **35.74** | 77.41 | — |
+| hd/path-5 | 896.65 | **177.81** | 389.52 | — |
+| hd/siblings-100 | 24740.37 | **7545.32** | 7796.65 | — |
 
 ### How to read the comparison
 
 The drivers use a synthetic 32-byte seed filled with 42, a 32-byte
 message filled with 7 and 32 zero bytes of auxiliary input. The batch
-uses eight distinct messages under the same key. Setup and process
-startup are outside the timer. These are warm API measurements.
+uses eight distinct messages under the same key. Process startup,
+key preparation and roster setup are outside the timer.
 
 - **Signing** includes self-verification and serialization. Each verifier
   starts with a public key object and 132 signature bytes. The Go signer
   derives its public key on each call. Rust caches it on first use and C
   starts with a keypair. Prepared Rust also stores a table of public
   multiples. On the Linux runner, preparing a draft 4 verifier took
-  553.64 µs. Two verifications under the same key covered that setup cost.
-- **HD** uses the same parent repeatedly. Each call derives a child at
-  index 42, with the hardened bit where indicated, computes the parent
-  fingerprint and returns a 146-byte envelope. The Go pin exposes
-  `ExtendedKey.Derive` and has no envelope exporter. Our [benchmark
-  adapter](interop/wallet_test.go) uses the pinned `hd/id` function and
-  the layout from [Go's transcript test](https://github.com/Roasbeef/libp521/blob/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14/bip32/extendedkey_test.go#L102-L200).
-  It reuses the packed parent for the fingerprint. Go's normal private
-  derivation still computes the public point internally. These timings
-  apply to siblings. A chain of fresh parents has different costs.
+  368.20 µs. Two verifications under the same key covered that setup cost.
 - **MuSig2** includes fresh randomness, both signers, exchanged nonce
   pairs, checked shares and a verified final signature. The roster is
   built once. Go combines in one signer's session. Rust and C use a
@@ -83,13 +87,46 @@ startup are outside the timer. These are warm API measurements.
 - **Batch verification** includes parsing eight signatures and drawing
   fresh weights in Go and Rust. The C pin has no matching batch API.
 
+### What HD derivation measures
+
+Each timed call includes the parent fingerprint and serialization of a
+146-byte envelope for **every** output. All three libraries start with a
+master key. Seed expansion stays outside the timer. Cold refers to the
+parent's public key cache. The curve tables and process are already warm.
+
+| Workload | Input and output per call |
+| --- | --- |
+| `hd/node-*` | Reuse the same parent for index 42, hardened where indicated. Return one private or public envelope. |
+| `hd/cold-private` | Start without a cached parent point. Derive and export the private child at index 42. |
+| `hd/path-5` | Start cold and traverse `m/84'/0'/0'/0/42`. Export all five private nodes in order. |
+| `hd/siblings-100` | Reuse one private parent. Derive private children 0 through 99, convert each to a public node and export all 100 public envelopes. |
+
+Rust [caches the parent point](src/protocol.rs) on first use. For each
+cold call Criterion supplies a fresh Rust node outside the timer. C and
+Go copy a private master that contains no cached point. The [C private
+derivation API](https://github.com/rbitcoin-org/libsecp521r1/blob/97dcedb26a5000517dc387377a9b2e845e0317d5/p521/src/modules/hd/main_impl.h#L156-L189)
+recomputes the parent point for every fingerprint, even for hardened
+children. [C public export](https://github.com/rbitcoin-org/libsecp521r1/blob/97dcedb26a5000517dc387377a9b2e845e0317d5/p521/src/modules/hd/main_impl.h#L345-L356)
+also validates the packed child point.
+
+Go exposes [`ExtendedKey.Derive`](https://github.com/Roasbeef/libp521/blob/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14/bip32/extendedkey.go#L87-L129)
+without an envelope exporter. The [adapter](interop/wallet_test.go) uses
+the pinned `hd/id` function and [Go's transcript layout](https://github.com/Roasbeef/libp521/blob/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14/bip32/extendedkey_test.go#L102-L200).
+For warm parents it reuses the packed point for the fingerprint. For
+each cold normal step, Go computes the point inside `Derive` and the
+adapter computes it again because the API returns only the child.
+
+For 100 siblings, all three implementations compute 100 child points.
+Go and C also recompute the same parent point 100 times. These timings
+include each library's export and validation costs.
+
 ### Reproduce the three-way run
 
 Follow [the checkout instructions](CONTRIBUTING.md#c-interoperability-and-benchmarks),
 then run `scripts/compare-c.py ../libsecp521r1 --go ../libp521-v4` or
 dispatch [Wallet benchmarks](.github/workflows/benchmarks.yml) without a
 baseline. Before timing, the drivers compare the Schnorr signature,
-adaptor pre-signature and three HD envelopes byte for byte across all
+adaptor pre-signature and 109 HD envelopes byte for byte across all
 three implementations. Rust and C also verify Go's randomized MuSig2
 signature. CI runs these checks and exercises each call without timing
 thresholds.
