@@ -1,0 +1,22 @@
+[package]
+name = "hashstone-fastp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "Experimental packed66 v4 verification of Schnorr signatures and public HD children"
+
+[features]
+default = ["asm"]
+asm = ["fastp/asm"]
+
+[dependencies]
+fastp = { path = "upstream", default-features = false }
+tiny-keccak = { version = "2.0.2", features = ["shake"] }
+
+[profile.dev.package.fastp]
+opt-level = 3
+overflow-checks = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

@@ -35,6 +35,70 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Invariants](Invariants.lean) | Valid rows satisfy the weighted batch equation | Completeness for arbitrary weights. No soundness bound |
 | [Invariants](Invariants.lean) | Verified adaptor completion and recovery modulo the concrete order | Assumes the same commitment and challenge |
 
+## Experimental fastp verifier
+
+[Fastp.lean](Fastp.lean) is built only with the v4 checkout. Its nine
+theorems cover the following parts of the verifier.
+
+- `decode_exact` shows that the packed66 header test, SEC1 conversion and
+  modeled lift accept and decode the same points as the reference. This
+  includes invalid lengths, reserved bits, coordinates and parity.
+- `subtraction` composes the per-byte carry equation by induction.
+  `subtract_exact` uses zero initial and final carries. `loop_reduce` connects
+  a completed first pass to the integer reducer. `bounds`, `high_bits` and
+  `reduce_exact` establish exact reduction modulo the v4 order for every
+  528-bit integer. `challenge_exact` uses the existing framed transcript
+  theorem and the output length of the pinned SHAKE model.
+- `verify_exact` equates the adapter model with the pinned executable
+  `P521.Spec.verify shake` for arbitrary key, message and signature bytes.
+  The `Contract` hypothesis requires strict response bounds and the same
+  verdict on decoded points as the reference equation.
+
+[FastpWallet.lean](FastpWallet.lean) adds twelve theorems for the public v4
+wallet. A cached point must match its packed bytes. If decompression
+succeeds, the backend must return the decoded pairs in input order.
+Under these conditions, shared decompression and the individual fallback
+produce the reference verdict for every item across arbitrary groups.
+The aggregate also checks that the input is nonempty and its length agrees
+with the caller's result count.
+
+The model checks public envelope parsing, the fingerprint, the normal HD
+split and the equation for a supplied child. For a non-hardened requested
+index, `public_child_exact` relates the chain code and point check to
+`publicChild` in the pinned reference. It assumes matching decodings,
+bounded x coordinates, multiplication by one, commutativity for the two
+points and the backend contract. The caller supplies a trusted parent.
+The theorem concerns the key and chain code. Metadata checks are separate.
+
+For derivation, `derive_exact` matches the point and chain code returned
+by the reference public child function and adds the envelope depth bound.
+The backend must implement public addition including rejection of infinity.
+The model assumes the decoded parent is correct. `derived_envelope`
+substitutes the verified fingerprint into the draft record layout.
+
+The nine [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
+packed66 conversion, the signed digit operation and the 66-byte reducer.
+They check that the output is canonical and canonical inputs are unchanged.
+They also check the public envelope prefix, root origin, depth increment
+without wraparound and requested non-hardened index in the Rust code.
+For each of the two possible subtraction calls, `subtract_whole` adds
+the multiple back with an independent unsigned loop. It recovers all
+66 original bytes with zero final carry. `public_child_envelope` checks
+every output field and the packed point round trip for a 521-bit x
+coordinate. The transcript harnesses check the production framing loop
+against fixed byte offsets for the HD identifier, normal child and
+32-byte Schnorr message layouts, with symbolic input bytes.
+
+The residue theorem is in Lean. The correspondence of the two models,
+the modulus constant, the callers' choice of tags and inputs, arbitrary
+message lengths in Rust, SHAKE256, point operations and `check_claim`
+remain assumptions of the combined argument. No compiler,
+assembly, timing, signing, batch or consensus claim follows.
+
+See the [adapter instructions](../interop/fastp/README.md) to reproduce
+the Kani and reference checks. Anthropic's [proof scope](https://github.com/anthropics/crypto-notes/blob/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000002-fast-p521-p384/SOUNDNESS.md#L173-L191)
+describes its separate translation and assembly assumptions.
+
 ## Rust implementation checks
 
 [Eight Kani harnesses](../verify/wire.rs) import [the crate's byte routines](../src/wire.rs)

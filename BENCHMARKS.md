@@ -1,5 +1,10 @@
 # Wallet benchmarks
 
+For the separate [Hashstone verification comparison](interop/fastp/README.md),
+the Rust fastp adapter and the C verifier in Hashstone PR #7 both took
+about 5.3 times as long as BIP340 on an M4 Pro. That timing includes public
+key parsing on every call.
+
 ## Go, C and Rust on draft 4
 
 Each table measures all three implementations on one machine. Entries are
