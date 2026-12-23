@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Compare packed66 v4 verification to BIP340 with public data and pinned sources."""
+
+import argparse
+import csv
+import os
+from pathlib import Path
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+ADAPTER = ROOT / "interop/fastp"
+NOTES = "a9d52cd52f439085d5bcb306a8c318cd258878e9"
+CORE = "50004e9dcfe7e6350e0bea4981dc7e67b986c1a2"
+BIPS = "621d3bb8e3ccf8643a1313177a997361cb538d52"
+
+
+def run(*command, cwd, **kwargs):
+    return subprocess.run(command, cwd=cwd, check=True, text=True, **kwargs)
+
+
+def check(repo, expected, *paths):
+    # Allow a local test-only follow-up if the measured sources are unchanged.
+    run("git", "merge-base", "--is-ancestor", expected, "HEAD", cwd=repo)
+    run("git", "diff", "--exit-code", expected, "--", *paths, cwd=repo, stdout=sys.stderr)
+    extra = run("git", "ls-files", "--others", "--exclude-standard", "--", *paths,
+                cwd=repo, capture_output=True).stdout
+    if extra:
+        raise SystemExit(f"{repo}: untracked inputs: {extra}")
+
+
+def prepare(notes, temp):
+    # Export only the pinned sources. Local generated assembly must not leak in.
+    code = "notes/000002-fast-p521-p384/code"
+    check(notes, NOTES, f"{code}/small", f"{code}/parts", "LICENSE-MIT")
+    adapter = temp / "adapter"
+    shutil.copytree(ADAPTER, adapter, ignore=shutil.ignore_patterns("target", "upstream", "bench"))
+    shutil.copy(ROOT / "LICENSE", adapter)
+    archive = temp / "fastp.tar"
+    run("git", "archive", "-o", archive, f"{NOTES}:{code}", "small/Cargo.toml",
+        "small/README.md", "small/rust", "small/asm", "parts", cwd=notes)
+    run("tar", "-xf", archive, cwd=temp)
+    small = temp / "small"
+    run("sh", "../parts/join.sh", cwd=small)
+    shutil.copy(notes / "LICENSE-MIT", small)
+    small.rename(adapter / "upstream")
+    return adapter
+
+
+def compare(args, temp):
+    adapter = prepare(args.notes, temp)
+    if args.standalone:
+        shutil.copytree(adapter, args.standalone)
+        return
+    check(args.core, CORE, "src/secp521r1", "src/secp256k1")
+    check(args.bips, BIPS, "bip-p521-schnorr/test-vectors.csv")
+    cc = os.environ.get("CC", "cc")
+    print(platform.platform(), file=sys.stderr)
+    for tool in (cc, "rustc", "cargo"):
+        print(run(tool, "--version", cwd=temp, capture_output=True).stdout.splitlines()[0], file=sys.stderr)
+    target = temp / "target"
+    os.environ["CARGO_TARGET_DIR"] = str(target)
+    run("cargo", "test", "--release", "--locked", cwd=adapter, stdout=sys.stderr)
+    run("cargo", "build", "--release", "--locked", "--lib", cwd=adapter)
+    run("cargo", "build", "--release", "--locked", "--lib", cwd=ROOT)
+
+    # Use Core's own BIP340 implementation and the Hashstone C verifier.
+    secp = args.core / "src/secp256k1"
+    p521 = args.core / "src/secp521r1/p521"
+    lib = temp / "c/libsecp521r1.a"
+    run("make", f"B={lib.parent}", f"CC={cc}", "CFLAGS=-O3", lib, cwd=p521, stdout=sys.stderr)
+    flags = ["-O3", "-DENABLE_MODULE_EXTRAKEYS", "-DENABLE_MODULE_SCHNORRSIG",
+             "-I", secp / "include", "-I", secp / "src", "-I", p521 / "include"]
+    if platform.machine() in ("x86_64", "amd64"):
+        flags.append("-DUSE_ASM_X86_64")
+    objects = []
+    for source in (secp / "src/secp256k1.c", secp / "src/precomputed_ecmult.c",
+                   secp / "src/precomputed_ecmult_gen.c", ADAPTER / "bench/reference.c"):
+        obj = temp / (source.stem + ".o")
+        run(cc, *flags, "-c", source, "-o", obj, cwd=temp)
+        objects.extend(("-C", f"link-arg={obj}"))
+    release = target / "release"
+    program = temp / "compare"
+    run("rustc", "--edition=2024", "-C", "opt-level=3", ADAPTER / "bench/main.rs",
+        "-L", f"dependency={release / 'deps'}", "--extern", f"hashstone_fastp={release}/libhashstone_fastp.rlib",
+        "--extern", f"p521_bitcoin={release}/libp521_bitcoin.rlib", *objects, "-C", f"link-arg={lib}",
+        "-o", program, cwd=temp)
+
+    with (args.bips / "bip-p521-schnorr/test-vectors.csv").open(encoding="utf8", newline="") as f:
+        data = "".join(",".join(row[field] for field in ("public key", "message", "signature", "verification result"))
+                       + "\n" for row in csv.DictReader(f))
+    report = run(program, *(["--test"] if args.test else []), cwd=temp, input=data, stdout=subprocess.PIPE).stdout
+    if args.test:
+        return
+    sys.stdout.write(report)
+    rows = list(csv.DictReader(report.splitlines()))
+    for name in ("bip340_ns", "core_p521_ns", "rust_v4_ns", "fastp_v4_ns"):
+        times = [float(row[name]) for row in rows]
+        ratios = [t / float(row["bip340_ns"]) for t, row in zip(times, rows)]
+        print(f"{name}: median {statistics.median(times):.1f} ns, paired BIP340 ratio "
+              f"{statistics.median(ratios):.3f}x [{min(ratios):.3f}, {max(ratios):.3f}]", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("notes", type=Path)
+    parser.add_argument("core", type=Path, nargs="?")
+    parser.add_argument("bips", type=Path, nargs="?")
+    parser.add_argument("--standalone", type=Path, help="export the no_std verifier into a new directory")
+    parser.add_argument("--test", action="store_true", help="only check correctness")
+    args = parser.parse_args()
+    if args.standalone:
+        if args.core or args.bips or args.test:
+            parser.error("--standalone expects only a notes checkout and a destination")
+    elif not args.core or not args.bips:
+        parser.error("comparison requires notes, core and bips checkouts")
+    else:
+        args.core = args.core.resolve()
+    with tempfile.TemporaryDirectory(prefix="fastp-") as name:
+        compare(args, Path(name))

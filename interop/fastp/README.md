@@ -1,0 +1,107 @@
+# Hashstone single-signature verification with fastp
+
+This experimental `no_std` library verifies public inputs for the
+[P-521 Schnorr draft](https://github.com/bitcoin-hashstone/bips/blob/621d3bb8e3ccf8643a1313177a997361cb538d52/bip-p521-schnorr.md#verification).
+It uses Anthropic's [fastp](https://github.com/anthropics/crypto-notes/tree/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000002-fast-p521-p384/code/small/rust)
+for joint decompression and `Extra::check_claim`, and `tiny-keccak` for the
+framed `libp521/v4` SHAKE256 challenge. Its only other dependency is
+`crunchy`. The verifier requires no allocator or RustCrypto dependencies.
+The original wallet and its signing, HD and MuSig2 implementations are unchanged.
+
+## Standalone use
+
+From the root of libp521-rs, supply a checkout of the notes at the revision
+below. The driver exports the pinned Rust sources and assembly to a new
+directory, joins the split AArch64 file and includes both MIT licenses.
+The exported directory is a Cargo package. The source template in
+`interop/fastp` needs that export step to populate its `upstream` dependency.
+
+```sh
+python3 scripts/compare-fastp.py /path/to/crypto-notes --standalone /path/to/hashstone-fastp
+cd /path/to/hashstone-fastp
+cargo test --locked --release
+cargo tree --locked --edges normal
+cargo build --locked --release --lib
+```
+
+See `tests/bip.rs` for the initialization sequence. Allocate the curve and
+extension storage once and pass a separate mutable `Work` for each concurrent
+verification. On the pinned revision, the two reusable tables need 49,087
+u64 words (about 384 KiB) plus the workspace. Devices with constrained
+memory should budget for these buffers and stack space separately.
+
+Pass a 66-byte packed public key, the original message and a 132-byte
+signature to `verify`. In tapscript c2 the message is the 32-byte sighash.
+The caller handles the optional sighash byte and validates the hash type.
+Only the challenge is reduced modulo the group order. The verifier checks
+the point encodings and passes the response unchanged for strict checking.
+
+This is public verification code. It has no signing or batch API.
+Upstream `check_claims` accepts an empty list and takes 16 random bytes
+per claim. The [draft batch procedure](https://github.com/bitcoin-hashstone/bips/blob/621d3bb8e3ccf8643a1313177a997361cb538d52/bip-p521-schnorr.md#batch-verification)
+fixes the first coefficient at one and draws the rest across the full
+nonzero scalar range. Upstream proofs do not establish correctness of the
+new adapter, its transcript, or Bitcoin consensus integration.
+
+## Single verification cost
+
+On an Apple M4 Pro, the adapter cut verification time by **75%** relative to
+the existing Rust draft 4 verifier. It was within 1% of the Hashstone C
+verifier. Neither reached the 4.02× BIP340 cost implied by 201/50.
+
+| Implementation | Median µs per call | Median paired ratio to BIP340 |
+| --- | ---: | ---: |
+| libsecp256k1 BIP340 | 15.01 | 1.00× |
+| Hashstone PR #7 libsecp521r1 | 79.63 | 5.32× |
+| libp521-rs v4 | 322.47 | 21.50× |
+| Rust fastp v4 | 79.94 | 5.34× |
+
+The [201-unit charge](https://github.com/bitcoin-hashstone/bips/blob/621d3bb8e3ccf8643a1313177a997361cb538d52/bip-tapscript-c2.md#L338-L349)
+reflects how many witness bytes an additional check contributes in the
+draft's multisig example. BIP340 costs 50 units. At equal validation
+budget, these measurements imply about 32% more verification work for C
+and 33% more for fastp. At this BIP340 timing, parity would mean roughly
+60.4 µs per P-521 call, about a quarter less time. That estimate assumes
+signature checks dominate and the budget is fully used. No block validation
+or transaction sighash construction was measured.
+
+Three processes each ran two warmups and 16 recorded rounds with rotating
+implementation order. Each measurement covers eight passes over 64 valid
+synthetic signatures and 32-byte messages, single-threaded, with keys
+parsed from bytes every time. No per-key preparation or batching. Reusable
+curve initialization and signing are outside the timer. Both C verifiers
+use the same compiler and binary. Times are medians across 48 rounds.
+Ratios are medians of within-round quotients. The three fastp run medians
+were 5.40×, 5.29× and 5.30× BIP340. Results depend on hardware and compiler.
+
+Measured on macOS 26.6.2 arm64, Apple Clang 21.0.0 with `-O3`, Rust 1.99.0
+with Cargo release settings and `rustc -C opt-level=3` for the driver,
+fastp default assembly and `Cpu::detect()` flags `0x1019c`. The Rust wallet
+baseline is `848db4d8d24c864ba2292ec0fdb5719a2724cb2d`.
+
+## Reproduce the comparison
+
+Use Python 3, Git, tar, a POSIX shell, make, a C compiler and stable Rust.
+Use the following local checkouts. The driver checks the relevant source
+paths against these commits.
+
+| Repository | Revision |
+| --- | --- |
+| [anthropics/crypto-notes](https://github.com/anthropics/crypto-notes) | `a9d52cd52f439085d5bcb306a8c318cd258878e9` |
+| [bitcoin-hashstone/bitcoin](https://github.com/bitcoin-hashstone/bitcoin/pull/7) | `50004e9dcfe7e6350e0bea4981dc7e67b986c1a2` |
+| [bitcoin-hashstone/bips](https://github.com/bitcoin-hashstone/bips/pull/4) | `621d3bb8e3ccf8643a1313177a997361cb538d52` |
+
+Run from the libp521-rs root. The benchmark executable uses the original
+RustCrypto-based wallet for the baseline and synthetic P-521 signatures.
+It also links both C libraries. These are confined to the comparison.
+
+```sh
+python3 scripts/compare-fastp.py /path/to/crypto-notes /path/to/bitcoin /path/to/bips --test
+python3 scripts/compare-fastp.py /path/to/crypto-notes /path/to/bitcoin /path/to/bips > rounds.csv
+```
+
+Both commands test the adapter on all 23 published Schnorr vectors.
+The wallet must reject an empty batch and match each result through
+its ordinary and singleton paths, including input parsing. All four verifiers must accept 64 synthetic cases and reject the same cases
+after a message change. The second command writes per-round nanoseconds
+per call to stdout and summary statistics to stderr.
