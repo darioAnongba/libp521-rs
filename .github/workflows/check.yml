@@ -156,6 +156,61 @@ jobs:
       - run: rustfmt --edition=2024 --check verify/trace.rs
       - run: scripts/check-arithmetic.sh
 
+  fastp:
+    name: Experimental Hashstone verifier
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: anthropics/crypto-notes
+          ref: a9d52cd52f439085d5bcb306a8c318cd258878e9
+          path: notes
+          sparse-checkout: |
+            notes/000002-fast-p521-p384/code/small
+            notes/000002-fast-p521-p384/code/parts
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: bitcoin-hashstone/bitcoin
+          ref: 50004e9dcfe7e6350e0bea4981dc7e67b986c1a2
+          path: core
+          sparse-checkout: |
+            src/secp521r1
+            src/secp256k1
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: bitcoin-hashstone/bips
+          ref: 621d3bb8e3ccf8643a1313177a997361cb538d52
+          path: bips
+          persist-credentials: false
+      - name: Check both Rust verifiers against the draft and the C libraries
+        run: |
+          rustfmt --edition=2024 --check interop/fastp/bench/main.rs
+          python3 scripts/compare-fastp.py notes core bips --test
+          python3 scripts/compare-fastp.py notes --standalone "$RUNNER_TEMP/hashstone-fastp"
+      - name: Check portable and assembly builds against the Python reference
+        run: |
+          ref="$PWD/bips/bip-p521-schnorr/differential.py"
+          cd "$RUNNER_TEMP/hashstone-fastp"
+          cargo fmt --check
+          cargo clippy --release --locked --all-targets -- -D warnings
+          cargo test --release --locked --no-default-features
+          cargo build --release --locked --example verify --no-default-features
+          python3 -B "$ref" target/release/examples/verify 1 2
+          cargo build --release --locked --example verify
+          python3 -B "$ref" target/release/examples/verify 1 2
+      - name: Prove Rust byte operations
+        run: |
+          cargo install --locked --version 0.68.0 kani-verifier
+          cargo kani setup
+          cd "$RUNNER_TEMP/hashstone-fastp"
+          cargo kani --lib --no-default-features --output-format terse
+
   wire-proofs:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -43,6 +43,35 @@ fixes the first coefficient at one and draws the rest across the full
 nonzero scalar range. Upstream proofs do not establish correctness of the
 new adapter, its transcript, or Bitcoin consensus integration.
 
+## Verification checks
+
+From the exported package, run the following with Kani 0.68.0 installed.
+Use the absolute path to the pinned draft checkout for the reference.
+The binary in `examples/` uses std for its text interface.
+
+```sh
+cargo kani --lib --no-default-features --output-format terse
+cargo test --locked --release --no-default-features
+cargo build --locked --release --example verify --no-default-features
+python3 -B /path/to/bips/bip-p521-schnorr/differential.py target/release/examples/verify 1 5
+cargo build --locked --release --example verify
+python3 -B /path/to/bips/bip-p521-schnorr/differential.py target/release/examples/verify 1 5
+```
+
+The default feature enables upstream assembly. Kani runs with the portable
+backend and checks the actual Rust header conversion, the signed byte
+operation and the canonical range of the reducer. The unmodified BIP
+reference driver gave zero mismatches for seeds 1 through 4 with five
+keys per seed on both builds, 520 cases per build.
+
+From libp521-rs, run `scripts/check-reference.sh /path/to/libp521-v4`
+with Roasbeef/libp521 at `e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14`.
+The Lean model agrees with the pinned verification specification assuming
+the backend correctly decodes points and checks the equation, including
+the scalar bound. The modeled SHAKE and the correspondence to the Rust
+code also remain assumptions. See the libp521-rs proof map in
+`lean/README.md` for details.
+
 ## Single verification cost
 
 On an Apple M4 Pro, the adapter cut verification time by **75%** relative to

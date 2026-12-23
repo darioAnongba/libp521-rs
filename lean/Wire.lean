@@ -14,9 +14,14 @@ theorem same_order : Packed521.order = n := rfl
 
 -- PublicKey::from_bytes checks reserved bits before constructing the two
 -- leading SEC bytes. PublicKey::to_bytes takes the low bit of canonical Y.
+-- Evaluate all 256 headers in the kernel. This keeps the decoding proof
+-- independent of the native decision procedure.
+set_option maxRecDepth 4096 in
 theorem accepted_headers (b : UInt8) :
     b &&& 0x7e = 0 ↔ b = 0 ∨ b = 1 ∨ b = 128 ∨ b = 129 := by
-  bv_decide
+  have cases : ∀ i : Fin 256, let x := i.val.toUInt8
+      x &&& 0x7e = 0 ↔ x = 0 ∨ x = 1 ∨ x = 128 ∨ x = 129 := by decide +kernel
+  simpa using cases ⟨b.toNat, b.toNat_lt⟩
 
 theorem reconstruct (b : UInt8) (valid : b &&& 0x7e = 0) :
     let tag := (2 : UInt8) ||| (b >>> 7)

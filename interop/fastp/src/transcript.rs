@@ -1,7 +1,7 @@
 use tiny_keccak::{Hasher, Shake};
 
 // SEC 2 section 2.6.1, big-endian group order.
-const ORDER: [u8; 66] = [
+pub(super) const ORDER: [u8; 66] = [
     0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xfa, 0x51, 0x86, 0x87, 0x83, 0xbf, 0x2f, 0x96, 0x6b, 0x7f, 0xcc, 0x01, 0x48, 0xf7, 0x09,
@@ -9,19 +9,22 @@ const ORDER: [u8; 66] = [
     0x64, 0x09,
 ];
 
+pub(super) fn subtract_digit(input: u8, order: u8, multiple: i32, carry: i32) -> (u8, i32) {
+    let value = i32::from(input) - multiple * i32::from(order) + carry;
+    (value as u8, value >> 8)
+}
+
 fn subtract(x: &mut [u8; 66], multiple: i32) {
     let mut carry = 0;
     for (byte, order) in x.iter_mut().zip(ORDER).rev() {
-        let value = i32::from(*byte) - multiple * i32::from(order) + carry;
-        *byte = value as u8;
-        carry = value >> 8;
+        (*byte, carry) = subtract_digit(*byte, order, multiple, carry);
     }
     debug_assert_eq!(carry, 0);
 }
 
 // Public data only. For x = q * 2^521 + r, q <= 127 and r < 2^521.
 // x - q*n = r + q*(2^521 - n) < 2*n, so at most one more subtraction.
-fn reduce(mut x: [u8; 66]) -> [u8; 66] {
+pub(super) fn reduce(mut x: [u8; 66]) -> [u8; 66] {
     let q = i32::from(x[0] >> 1);
     subtract(&mut x, q);
     if x >= ORDER {
@@ -64,5 +67,43 @@ fn scalar_boundaries() {
             subtract(&mut expected, 1);
         }
         assert_eq!(reduce(x), expected);
+    }
+}
+
+// Form k*n and both neighbours by independent unsigned multiplication.
+// The largest multiple that still fits in 66 bytes is 128*n.
+#[test]
+fn all_quotient_boundaries() {
+    let mut one = [0; 66];
+    one[65] = 1;
+    let mut before = ORDER;
+    before[65] -= 1;
+    for k in 1..=128u16 {
+        let mut x = [0u8; 66];
+        let mut carry = 0u16;
+        for i in (0..66).rev() {
+            let word = k * u16::from(ORDER[i]) + carry;
+            x[i] = word as u8;
+            carry = word >> 8;
+        }
+        assert_eq!(carry, 0);
+        assert_eq!(reduce(x), [0; 66]);
+        let mut below = x;
+        for b in below.iter_mut().rev() {
+            let (next, borrow) = b.overflowing_sub(1);
+            *b = next;
+            if !borrow {
+                break;
+            }
+        }
+        assert_eq!(reduce(below), before);
+        for b in x.iter_mut().rev() {
+            let (next, overflow) = b.overflowing_add(1);
+            *b = next;
+            if !overflow {
+                break;
+            }
+        }
+        assert_eq!(reduce(x), one);
     }
 }

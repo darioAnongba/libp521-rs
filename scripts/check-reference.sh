@@ -28,6 +28,9 @@ lean -DwarningAsError=true lean/Convergence.lean
 lean -DwarningAsError=true --run lean/ScalarVectors.lean > "$tmp/scalar"
 diff -u tests/vectors/scalar.txt "$tmp/scalar"
 lean -DwarningAsError=true --root=lean -o "$tmp/Wire.olean" --run lean/Wire.lean > "$tmp/wire"
+if [ "$draft" = v4 ]; then
+    lean -DwarningAsError=true lean/Fastp.lean
+fi
 lean -DwarningAsError=true lean/Envelope.lean
 lean -DwarningAsError=true lean/Nonces.lean
 if [ "$draft" != v4 ]; then

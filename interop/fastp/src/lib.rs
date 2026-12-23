@@ -2,6 +2,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(kani)]
+mod proofs;
 mod transcript;
 
 pub use fastp::{CURVE_WORDS, Cpu, EXTRA_WORDS, Extra, P521, Work};

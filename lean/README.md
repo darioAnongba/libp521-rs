@@ -35,6 +35,37 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Invariants](Invariants.lean) | Valid rows satisfy the weighted batch equation | Completeness for arbitrary weights. No soundness bound |
 | [Invariants](Invariants.lean) | Verified adaptor completion and recovery modulo the concrete order | Assumes the same commitment and challenge |
 
+## Experimental fastp verifier
+
+[Fastp.lean](Fastp.lean) is built only with the v4 checkout. Its nine
+theorems cover the following parts of the verifier.
+
+- `decode_exact` shows that the packed66 header test, SEC1 conversion and
+  modeled lift accept and decode the same points as the reference. This
+  includes invalid lengths, reserved bits, coordinates and parity.
+- `subtraction` composes the per-byte carry equation by induction.
+  `subtract_exact` uses zero initial and final carries. `loop_reduce` connects
+  a completed first pass to the integer reducer. `bounds`, `high_bits` and
+  `reduce_exact` establish exact reduction modulo the v4 order for every
+  528-bit integer. `challenge_exact` uses the existing framed transcript
+  theorem and the output length of the pinned SHAKE model.
+- `verify_exact` equates the adapter model with the pinned executable
+  `P521.Spec.verify shake` for arbitrary key, message and signature bytes.
+  The `Contract` hypothesis requires strict response bounds and the same
+  verdict on decoded points as the reference equation.
+
+The [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
+packed66 conversion, the signed digit operation and the 66-byte reducer.
+They check that the output is canonical and canonical inputs are unchanged.
+The exact residue theorem is in Lean. The correspondence between the Rust
+loop and the Lean steps, the modulus bytes, SHAKE256, decompression and
+`check_claim` are assumptions of the combined argument. No compiler,
+assembly, timing, signing, batch or consensus claim follows.
+
+See the [adapter instructions](../interop/fastp/README.md) to reproduce
+the Kani and reference checks. Anthropic's [proof scope](https://github.com/anthropics/crypto-notes/blob/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000002-fast-p521-p384/SOUNDNESS.md#L173-L191)
+describes its separate translation and assembly assumptions.
+
 ## Rust implementation checks
 
 [Eight Kani harnesses](../verify/wire.rs) import [the crate's byte routines](../src/wire.rs)
