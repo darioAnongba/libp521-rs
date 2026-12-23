@@ -126,6 +126,30 @@ the scalar bound. The modeled SHAKE and the correspondence to the Rust
 code also remain assumptions. See the libp521-rs proof map in
 `lean/README.md` for details.
 
+## Constrained target
+
+The portable build also runs on an emulated Cortex-M4 with 512 KiB each
+of flash and SRAM. From the exported package, in a Python environment
+with Unicorn 2.1.4 and pyelftools 0.33 installed, run
+
+```sh
+rustup target add thumbv7em-none-eabi
+python3 -B checks/cortex.py /path/to/bips
+```
+
+With Rust 1.99.0 at `-O`, the emulator recorded 9,376,895 instruction
+hooks for Schnorr vector 0 including key parsing, and 9,230,566 for HD
+child 42 of the parsed public parent at `m/7'`. Initialization is outside
+both intervals. A changed message must fail and the full child must
+match the fixture. These counts include the checkpoint calls. They
+describe one input per operation and do not predict device latency.
+
+The stack touched 478,444 of 524,288 bytes, including initialization,
+tables and working memory. The watermark scans RAM prefilled with
+`0xa5` and can miss writes of that value. This is a measurement of
+this build and path, not a worst-case bound. Firmware, interrupts and
+other tasks also need RAM. A physical board was not measured.
+
 ## Single verification cost
 
 On an Apple M4 Pro, the adapter was **4.06× faster** than the existing
