@@ -38,7 +38,7 @@ def prepare(notes, temp):
     code = "notes/000002-fast-p521-p384/code"
     check(notes, NOTES, f"{code}/small", f"{code}/parts", "LICENSE-MIT")
     adapter = temp / "adapter"
-    shutil.copytree(ADAPTER, adapter, ignore=shutil.ignore_patterns("target", "upstream", "bench"))
+    shutil.copytree(ADAPTER, adapter, ignore=shutil.ignore_patterns("target", "upstream", "bench", "__pycache__"))
     shutil.copy(ROOT / "LICENSE", adapter)
     # Reuse only the public rows checked by check-reference.sh against v4.
     hd = (ROOT / "tests/vectors/hd.txt").read_text(encoding="ascii").splitlines()
@@ -74,8 +74,10 @@ def compare(args, temp):
     target = temp / "target"
     os.environ["CARGO_TARGET_DIR"] = str(target)
     run("cargo", "test", "--release", "--locked", cwd=adapter, stdout=sys.stderr)
-    run("cargo", "build", "--release", "--locked", "--lib", cwd=adapter)
-    run("cargo", "build", "--release", "--locked", "--lib", cwd=ROOT)
+    sys.path.insert(0, str(adapter / "checks"))
+    from rustlibs import libraries
+    deps = libraries(adapter, ("hashstone_fastp", "fastp", "tiny_keccak"))
+    deps.extend(libraries(ROOT, ("p521_bitcoin",)))
 
     # Use Core's own BIP340 implementation and the Hashstone C verifier.
     secp = args.core / "src/secp256k1"
@@ -92,16 +94,9 @@ def compare(args, temp):
         obj = temp / (source.stem + ".o")
         run(cc, *flags, "-c", source, "-o", obj, cwd=temp)
         objects.extend(("-C", f"link-arg={obj}"))
-    release = target / "release"
-    stage_deps = []
-    for name in ("fastp", "tiny_keccak"):
-        (rlib,) = (release / "deps").glob(f"lib{name}-*.rlib")
-        stage_deps.extend(("--extern", f"{name}={rlib}"))
     program = temp / "compare"
     run("rustc", "--edition=2024", "-C", "opt-level=3", ADAPTER / "bench/main.rs",
-        "-L", f"dependency={release / 'deps'}", "--extern", f"hashstone_fastp={release}/libhashstone_fastp.rlib",
-        "--extern", f"p521_bitcoin={release}/libp521_bitcoin.rlib", *stage_deps, *objects, "-C", f"link-arg={lib}",
-        "-o", program, cwd=temp)
+        *deps, *objects, "-C", f"link-arg={lib}", "-o", program, cwd=temp)
 
     with (args.bips / "bip-p521-schnorr/test-vectors.csv").open(encoding="utf8", newline="") as f:
         data = "".join(",".join(row[field] for field in ("public key", "message", "signature", "verification result"))

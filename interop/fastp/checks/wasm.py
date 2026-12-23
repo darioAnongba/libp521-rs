@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from rustlibs import libraries
+
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "wasm32-unknown-unknown"
 
@@ -39,13 +41,11 @@ def fixtures(bips, dest):
 def check(bips, temp):
     data = temp / "public.rs"
     fixtures(bips, data)
-    subprocess.run(["cargo", "build", "--locked", "--release", "--lib", "--no-default-features",
-                    "--target", TARGET, "--target-dir", temp], cwd=ROOT, check=True)
-    lib = temp / TARGET / "release"
+    deps = libraries(ROOT, ("hashstone_fastp",), "--no-default-features",
+                     "--target", TARGET, "--target-dir", temp)
     wasm = temp / "check.wasm"
     subprocess.run(["rustc", "--edition=2024", "--target", TARGET, "-O", "-Dwarnings",
-                    "-L", f"dependency={lib / 'deps'}",
-                    "--extern", f"hashstone_fastp={lib / 'libhashstone_fastp.rlib'}",
+                    *deps,
                     "checks/wasm.rs", "-o", wasm],
                    env=dict(os.environ, PUBLIC_CASES=str(data)), cwd=ROOT, check=True)
     subprocess.run(["node", "-e", """
