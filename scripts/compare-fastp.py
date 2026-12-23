@@ -84,20 +84,34 @@ def compare(args, temp):
         run(cc, *flags, "-c", source, "-o", obj, cwd=temp)
         objects.extend(("-C", f"link-arg={obj}"))
     release = target / "release"
+    stage_deps = []
+    for name in ("fastp", "tiny_keccak"):
+        (rlib,) = (release / "deps").glob(f"lib{name}-*.rlib")
+        stage_deps.extend(("--extern", f"{name}={rlib}"))
     program = temp / "compare"
     run("rustc", "--edition=2024", "-C", "opt-level=3", ADAPTER / "bench/main.rs",
         "-L", f"dependency={release / 'deps'}", "--extern", f"hashstone_fastp={release}/libhashstone_fastp.rlib",
-        "--extern", f"p521_bitcoin={release}/libp521_bitcoin.rlib", *objects, "-C", f"link-arg={lib}",
+        "--extern", f"p521_bitcoin={release}/libp521_bitcoin.rlib", *stage_deps, *objects, "-C", f"link-arg={lib}",
         "-o", program, cwd=temp)
 
     with (args.bips / "bip-p521-schnorr/test-vectors.csv").open(encoding="utf8", newline="") as f:
         data = "".join(",".join(row[field] for field in ("public key", "message", "signature", "verification result"))
                        + "\n" for row in csv.DictReader(f))
-    report = run(program, *(["--test"] if args.test else []), cwd=temp, input=data, stdout=subprocess.PIPE).stdout
+    mode = ["--test"] if args.test else ["--stages"] if args.stages else []
+    report = run(program, *mode, cwd=temp, input=data, stdout=subprocess.PIPE).stdout
     if args.test:
         return
     sys.stdout.write(report)
     rows = list(csv.DictReader(report.splitlines()))
+    if args.stages:
+        for name in list(rows[0])[1:]:
+            median = statistics.median(float(row[name]) for row in rows)
+            suffix = ""
+            if name in ("single_ns", "eight_ns"):
+                relative = statistics.median(float(row[name]) / float(row["bip340_ns"]) for row in rows)
+                suffix = f", paired BIP340 ratio {relative:.3f}x"
+            print(f"{name}: median {median:.1f} ns per signature{suffix}", file=sys.stderr)
+        return
     for name in ("bip340_ns", "core_p521_ns", "rust_v4_ns", "fastp_v4_ns"):
         times = [float(row[name]) for row in rows]
         ratios = [t / float(row["bip340_ns"]) for t, row in zip(times, rows)]
@@ -110,8 +124,10 @@ if __name__ == "__main__":
     parser.add_argument("notes", type=Path)
     parser.add_argument("core", type=Path, nargs="?")
     parser.add_argument("bips", type=Path, nargs="?")
-    parser.add_argument("--standalone", type=Path, help="export the no_std verifier into a new directory")
-    parser.add_argument("--test", action="store_true", help="only check correctness")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--stages", action="store_true", help="profile fastp verification stages")
+    mode.add_argument("--standalone", type=Path, help="export the no_std verifier into a new directory")
+    mode.add_argument("--test", action="store_true", help="only check correctness")
     args = parser.parse_args()
     if args.standalone:
         if args.core or args.bips or args.test:

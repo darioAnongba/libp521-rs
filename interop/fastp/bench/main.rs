@@ -3,6 +3,8 @@ use hashstone_fastp::{CURVE_WORDS, Cpu, EXTRA_WORDS, P521, Work, verify};
 use p521_bitcoin::v4::{PublicKey, SigningKey, batch};
 use std::{hint::black_box, io::BufRead, time::Instant};
 
+mod stages;
+
 unsafe extern "C" {
     fn secp256k1_selftest();
     fn secp521r1_selftest();
@@ -153,8 +155,9 @@ fn main() {
         c.msg[0] ^= 1;
     }
     eprintln!("23 draft vectors, 64 synthetic cases and 64 changed messages passed");
-    if std::env::args().any(|a| a == "--test") {
-        return;
+    let test_only = std::env::args().any(|a| a == "--test");
+    if test_only || std::env::args().any(|a| a == "--stages") {
+        return stages::run(&verifier, &mut work, &mut cases, test_only);
     }
     // Rotate which implementation goes first. Exclude two warm-up rounds.
     println!("round,bip340_ns,core_p521_ns,rust_v4_ns,fastp_v4_ns");

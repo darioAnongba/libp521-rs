@@ -134,3 +134,41 @@ The wallet must reject an empty batch and match each result through
 its ordinary and singleton paths, including input parsing. All four verifiers must accept 64 synthetic cases and reject the same cases
 after a message change. The second command writes per-round nanoseconds
 per call to stdout and summary statistics to stderr.
+
+## Where the time goes
+
+Run the separate profile from the libp521-rs root.
+
+```sh
+python3 scripts/compare-fastp.py /path/to/crypto-notes /path/to/bitcoin /path/to/bips --stages > stages.csv
+```
+
+The M4 Pro profile below uses the same 64 synthetic signatures as the
+single-call comparison. Each of three fresh processes excluded two
+warmups and recorded 21 rounds in rotating order. Figures are medians
+over those 63 rounds. Each ratio uses the BIP340 time within its round.
+
+| Raw key and signature bytes | µs per signature | Relative to BIP340 |
+| --- | ---: | ---: |
+| BIP340 | 15.18 | 1.00× |
+| P-521, one at a time | 81.45 | 5.36× |
+| P-521, eight pairs of points decompressed together | 68.51 | 4.52× |
+
+The benchmark-only experiment sends 16 points to one `decompress` call,
+then computes eight v4 challenges and checks eight separate equations.
+It saves 15.8% of the time per signature for these full groups of valid
+inputs. It never calls `check_claims` or combines equations. Tests change
+each message and set reserved bits in each key and commitment in turn.
+
+Timed in isolation, decompression of a key and commitment took 21.96 µs
+per signature, falling to 9.10 µs with eight pairs. The SHAKE256
+challenge took 0.41 µs and the equation check took 58.89 µs. These
+measurements start with the inputs for each stage already prepared.
+They exclude the other stages and should not be added to the end-to-end
+measurements.
+
+The script interpreter may need one signature result before it can
+determine the next check. Scheduling, incomplete groups, invalid input
+handling, cache effects and CPU differences all matter. These timings
+give no basis to change the consensus charge. The public API still
+verifies individual signatures.
