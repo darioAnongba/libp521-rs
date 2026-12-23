@@ -54,9 +54,27 @@ theorems cover the following parts of the verifier.
   The `Contract` hypothesis requires strict response bounds and the same
   verdict on decoded points as the reference equation.
 
-The [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
+[FastpWallet.lean](FastpWallet.lean) adds ten theorems for the public v4
+wallet. A cached point must match its packed bytes. If decompression
+succeeds, the backend must return the decoded pairs in input order.
+Under these conditions, shared decompression and the individual fallback
+produce the reference verdict for every item across arbitrary groups.
+The aggregate also checks that the input is nonempty and its length agrees
+with the caller's result count.
+
+The model checks public envelope parsing, the fingerprint, the normal HD
+split and the equation for a supplied child. For a non-hardened requested
+index, `public_child_exact` relates the chain code and point check to
+`publicChild` in the pinned reference. It assumes matching decodings,
+bounded x coordinates, multiplication by one, commutativity for the two
+points and the backend contract. The caller supplies a trusted parent.
+The theorem concerns the key and chain code. Metadata checks are separate.
+
+The five [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
 packed66 conversion, the signed digit operation and the 66-byte reducer.
 They check that the output is canonical and canonical inputs are unchanged.
+They also check the public envelope prefix, root origin, depth increment
+without wraparound and requested non-hardened index in the Rust code.
 The exact residue theorem is in Lean. The correspondence between the Rust
 loop and the Lean steps, the modulus bytes, SHAKE256, decompression and
 `check_claim` are assumptions of the combined argument. No compiler,

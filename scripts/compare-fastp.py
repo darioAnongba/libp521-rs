@@ -40,6 +40,10 @@ def prepare(notes, temp):
     adapter = temp / "adapter"
     shutil.copytree(ADAPTER, adapter, ignore=shutil.ignore_patterns("target", "upstream", "bench"))
     shutil.copy(ROOT / "LICENSE", adapter)
+    # Reuse only the public rows checked by check-reference.sh against v4.
+    hd = (ROOT / "tests/vectors/hd.txt").read_text(encoding="ascii").splitlines()
+    public = [line for line in hd if line.split()[0].endswith((".public", ".id"))]
+    (adapter / "tests/hd-public.txt").write_text("\n".join(public) + "\n", encoding="ascii")
     archive = temp / "fastp.tar"
     run("git", "archive", "-o", archive, f"{NOTES}:{code}", "small/Cargo.toml",
         "small/README.md", "small/rust", "small/asm", "parts", cwd=notes)

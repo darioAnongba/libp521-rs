@@ -5,6 +5,9 @@
 #[cfg(kani)]
 mod proofs;
 mod transcript;
+mod wallet;
+
+pub use wallet::{PublicKey, PublicNode};
 
 pub use fastp::{CURVE_WORDS, Cpu, EXTRA_WORDS, Extra, P521, Work};
 use fastp::{Claim, Point};
@@ -21,8 +24,52 @@ fn compressed(input: &[u8], dst: &mut [u8; 67]) -> bool {
     true
 }
 
-/// Verify one signature. Supply a packed key, the original message and the
-/// 132-byte signature after removing any transaction hash type byte.
+/// One independent v4 signature, with the original message and packed key.
+#[derive(Clone, Copy)]
+pub struct Item<'a> {
+    /// The 66-byte packed public key.
+    pub public: &'a [u8],
+    /// The original message, possibly empty.
+    pub message: &'a [u8],
+    /// The 132-byte signature without a transaction hash type.
+    pub signature: &'a [u8],
+}
+
+const EMPTY: Point<66> = Point([[0; 66]; 2]);
+const GROUP: usize = 8;
+
+impl Item<'_> {
+    fn encode(&self, pair: &mut [[u8; 67]; 2]) -> bool {
+        self.public.len() == 66
+            && self.signature.len() == 132
+            && compressed(self.public, &mut pair[0])
+            && compressed(&self.signature[..66], &mut pair[1])
+    }
+
+    // Call only after checking the lengths and decoding the two points.
+    fn check(&self, curve: &Extra<'_, 66>, work: &mut Work, key: Point<66>, r: Point<66>) -> bool {
+        // check_claim rejects s >= n. Only the public challenge is reduced.
+        let claim = Claim {
+            key,
+            r,
+            h: transcript::challenge(&self.signature[..66], self.public, self.message),
+            s: self.signature[66..].try_into().unwrap(),
+        };
+        curve.check_claim(work, &claim).is_ok()
+    }
+
+    fn single(&self, curve: &Extra<'_, 66>, work: &mut Work) -> bool {
+        let mut pair = [[0; 67]; 2];
+        let mut points = [EMPTY; 2];
+        self.encode(&mut pair)
+            && curve
+                .decompress(work, &mut points, pair.as_flattened())
+                .is_ok()
+            && self.check(curve, work, points[0], points[1])
+    }
+}
+
+/// Verify one signature, with no transaction hash type byte.
 /// Initialize the curve and its extension once and reuse the workspace.
 pub fn verify(
     curve: &Extra<'_, 66>,
@@ -31,27 +78,59 @@ pub fn verify(
     message: &[u8],
     signature: &[u8],
 ) -> bool {
-    if public.len() != 66 || signature.len() != 132 {
+    Item {
+        public,
+        message,
+        signature,
+    }
+    .single(curve, work)
+}
+
+/// Verify independent signatures in input order, returning true only if
+/// the input is nonempty and every signature passes. Writes every verdict,
+/// even after an invalid signature. A length mismatch clears all outputs
+/// and returns false. No random coefficients or heap allocation are used.
+///
+/// Each group shares only the decompression call. If a point fails to
+/// decode, retry that group individually to preserve the other verdicts.
+#[must_use]
+pub fn verify_many(
+    curve: &Extra<'_, 66>,
+    work: &mut Work,
+    items: &[Item<'_>],
+    results: &mut [bool],
+) -> bool {
+    if items.is_empty() || items.len() != results.len() {
+        results.fill(false);
         return false;
     }
-    let (r, response) = signature.split_at(66);
-    let mut encoded = [[0u8; 67]; 2];
-    if !compressed(public, &mut encoded[0]) || !compressed(r, &mut encoded[1]) {
-        return false;
+    for (group, out) in items.chunks(GROUP).zip(results.chunks_mut(GROUP)) {
+        if let [one] = group {
+            out[0] = one.single(curve, work);
+            continue;
+        }
+        let mut pairs = [[[0; 67]; 2]; GROUP];
+        let mut points = [[EMPTY; 2]; GROUP];
+        let pairs = &mut pairs[..group.len()];
+        let points = &mut points[..group.len()];
+        let ready = group
+            .iter()
+            .zip(pairs.iter_mut())
+            .all(|(item, dst)| item.encode(dst))
+            && curve
+                .decompress(
+                    work,
+                    points.as_flattened_mut(),
+                    pairs.as_flattened().as_flattened(),
+                )
+                .is_ok();
+        for ((item, pair), verdict) in group.iter().zip(points).zip(out) {
+            *verdict = if ready {
+                item.check(curve, work, pair[0], pair[1])
+            } else {
+                item.single(curve, work)
+            };
+        }
     }
-    let mut points = [Point([[0; 66]; 2]); 2];
-    if curve
-        .decompress(work, &mut points, encoded.as_flattened())
-        .is_err()
-    {
-        return false;
-    }
-    // check_claim rejects s >= n. Only the public challenge is reduced.
-    let claim = Claim {
-        key: points[0],
-        r: points[1],
-        h: transcript::challenge(r, public, message),
-        s: response.try_into().unwrap(),
-    };
-    curve.check_claim(work, &claim).is_ok()
+    results.iter().all(|&valid| valid)
 }

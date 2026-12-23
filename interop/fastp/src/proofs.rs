@@ -41,3 +41,25 @@ fn canonical() {
         assert_eq!(result, input);
     }
 }
+
+#[kani::proof]
+fn public_origin() {
+    let raw: [u8; 146] = kani::any();
+    let root_ok = raw[7] != 0 || (raw[8..12] == [0; 4] && raw[12..16] == [0; 4]);
+    let v4 = raw[..4] == *b"P521" && raw[4] == 4 && raw[5] == 1 && raw[6] == 1;
+    assert_eq!(super::wallet::header(&raw), v4 && root_ok);
+}
+
+#[kani::proof]
+fn public_child_index() {
+    let parent: u8 = kani::any();
+    let child: u8 = kani::any();
+    let received: u32 = kani::any();
+    let requested: u32 = kani::any();
+    assert_eq!(
+        super::wallet::follows(parent, child, received, requested),
+        u16::from(child) == u16::from(parent) + 1
+            && received == requested
+            && received & 0x8000_0000 == 0,
+    );
+}

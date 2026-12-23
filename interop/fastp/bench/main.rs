@@ -92,6 +92,32 @@ fn time(cases: &[Case], mut f: impl FnMut(&Case) -> bool) -> f64 {
     start.elapsed().as_secs_f64() * 1e9 / (cases.len() * PASSES) as f64
 }
 
+fn check_wallet(verifier: &hashstone_fastp::Extra<'_, 66>, work: &mut Work) {
+    use hashstone_fastp::PublicNode;
+    use p521_bitcoin::v4::hd::Node;
+    for seed in 0..4 {
+        let account = Node::master(&[seed; 32])
+            .unwrap()
+            .child(0x8000_0007)
+            .unwrap();
+        let parent = account.neuter();
+        let encoded = parent.to_public();
+        let node = PublicNode::parse(verifier, work, &encoded).unwrap();
+        for index in [0, 1, 17, 42, 255, 65536, 0x1234_5678, 0x7fff_ffff] {
+            let raw = parent.child(index).unwrap().to_public();
+            let child = PublicNode::parse(verifier, work, &raw).unwrap();
+            assert!(node.verify_child(verifier, work, index, &child));
+            assert!(!node.verify_child(verifier, work, index ^ 1, &child));
+            let key = account.child(index).unwrap();
+            let msg = index.to_be_bytes();
+            let sig = key.extended().key.sign(&msg, &[seed; 32]).unwrap();
+            assert!(child.key().verify(verifier, work, &msg, &sig));
+            assert!(!node.key().verify(verifier, work, &msg, &sig));
+        }
+    }
+    eprintln!("32 public HD children and associated signatures matched the v4 wallet");
+}
+
 fn main() {
     // SAFETY: initialization of both statically linked C libraries, no arguments.
     unsafe {
@@ -106,7 +132,9 @@ fn main() {
     let curve = P521::new(&mut storage, &mut work, cpu).unwrap();
     let verifier = curve.extend(&mut ext, &mut work).unwrap();
 
+    check_wallet(&verifier, &mut work);
     assert!(batch::verify(&[]).is_err());
+    let mut published = Vec::new();
     let mut count = 0;
     for line in std::io::stdin().lock().lines() {
         let line = line.unwrap();
@@ -143,9 +171,31 @@ fn main() {
         } else {
             assert!(!expected, "unexpected decoding error in vector {count}");
         }
+        let cached = hashstone_fastp::PublicKey::parse(&verifier, &mut work, &pk);
+        assert_eq!(
+            cached.is_some_and(|key| key.verify(&verifier, &mut work, &message, &sig)),
+            expected
+        );
+        published.push((pk, message, sig, expected));
         count += 1;
     }
     assert_eq!(count, 23);
+    let inputs: Vec<_> = published
+        .iter()
+        .map(|(public, message, signature, _)| hashstone_fastp::Item {
+            public,
+            message,
+            signature,
+        })
+        .collect();
+    let mut results = [true; 23];
+    assert!(!hashstone_fastp::verify_many(
+        &verifier,
+        &mut work,
+        &inputs,
+        &mut results
+    ));
+    assert!(results.iter().zip(&published).all(|(ok, row)| *ok == row.3));
     let mut fast = |c: &Case| verify(&verifier, &mut work, &c.pk, &c.msg, &c.sig);
     let mut cases: Vec<_> = (0..64).map(Case::generate).collect();
     for c in &mut cases {

@@ -1,4 +1,4 @@
-# Hashstone single-signature verification with fastp
+# Hashstone public verification with fastp
 
 This experimental `no_std` library verifies public inputs for the
 [P-521 Schnorr draft](https://github.com/bitcoin-hashstone/bips/blob/621d3bb8e3ccf8643a1313177a997361cb538d52/bip-p521-schnorr.md#verification).
@@ -7,6 +7,7 @@ for joint decompression and `Extra::check_claim`, and `tiny-keccak` for the
 framed `libp521/v4` SHAKE256 challenge. Its only other dependency is
 `crunchy`. The verifier requires no allocator or RustCrypto dependencies.
 The original wallet and its signing, HD and MuSig2 implementations are unchanged.
+Use only synthetic data. This experiment is unaudited.
 
 ## Standalone use
 
@@ -36,12 +37,44 @@ The caller handles the optional sighash byte and validates the hash type.
 Only the challenge is reduced modulo the group order. The verifier checks
 the point encodings and passes the response unchanged for strict checking.
 
-This is public verification code. It has no signing or batch API.
-Upstream `check_claims` accepts an empty list and takes 16 random bytes
+For repeated keys, `PublicKey::parse` checks the packed bytes once.
+`PublicKey::verify` reuses the decoded point and hashes the original bytes,
+including parity. No API accepts signing keys.
+
+## Independent signatures
+
+`verify_many(curve, work, items, results)` accepts a slice of `Item` values
+and a caller-owned boolean slice of the same length. Each item contains
+its own `public`, `message` and `signature` slices. The function writes a
+verdict per item in input order and returns true only for a nonempty list
+in which every signature passes. A size mismatch clears the entire output
+and returns false.
+
+Groups of up to eight share decompression. Each signature has its own
+challenge and equation. A decoding error triggers individual verification
+of the affected group, preserving the other verdicts. Malformed inputs
+can therefore cost more time. This path needs no randomness.
+
+The adapter does not use randomized batch verification. Upstream
+`check_claims` accepts an empty list and takes 16 random bytes
 per claim. The [draft batch procedure](https://github.com/bitcoin-hashstone/bips/blob/621d3bb8e3ccf8643a1313177a997361cb538d52/bip-p521-schnorr.md#batch-verification)
 fixes the first coefficient at one and draws the rest across the full
 nonzero scalar range. Upstream proofs do not establish correctness of the
 new adapter, its transcript, or Bitcoin consensus integration.
+
+## Watch-only wallet checks
+
+`PublicNode::parse` accepts a 146-byte public draft 4 HD envelope.
+Use `parent.verify_child(curve, work, requested_index, &child)` with a
+trusted parent and a supplied child. It checks depth, parent fingerprint,
+the requested non-hardened index, the full 64-byte chain code and the
+child point including parity. The child key can then verify a signature
+using `child.key().verify(...)`. The caller authenticates the parent and
+chooses the index independently. This API cannot derive a missing child,
+verify a hardened step or establish wallet ownership.
+
+The [wallet reference](https://github.com/Roasbeef/libp521/tree/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14)
+defines the HD bytes. These checks are separate from the Schnorr BIP.
 
 ## Verification checks
 
@@ -60,9 +93,20 @@ python3 -B /path/to/bips/bip-p521-schnorr/differential.py target/release/example
 
 The default feature enables upstream assembly. Kani runs with the portable
 backend and checks the actual Rust header conversion, the signed byte
-operation and the canonical range of the reducer. The unmodified BIP
-reference driver gave zero mismatches for seeds 1 through 4 with five
-keys per seed on both builds, 520 cases per build.
+operation, the canonical range of the reducer and two public HD metadata
+checks. Repeat the Python commands with seeds 2, 3 and 4 in place of 1.
+The unmodified driver gave zero mismatches across all four seeds with
+five keys per seed on both builds, 520 cases per build. The Rust example checks
+the single, cached and grouped APIs against each other for every input.
+
+With Node.js and Python 3 installed, link a standalone consumer and run it
+with zero host imports. It checks all 23 draft vectors individually and
+together, and verifies the two non-hardened steps of the public HD fixture.
+
+```sh
+rustup target add wasm32-unknown-unknown
+python3 checks/wasm.py /path/to/bips
+```
 
 From libp521-rs, run `scripts/check-reference.sh /path/to/libp521-v4`
 with Roasbeef/libp521 at `e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14`.
@@ -74,23 +118,23 @@ code also remain assumptions. See the libp521-rs proof map in
 
 ## Single verification cost
 
-On an Apple M4 Pro, the adapter cut verification time by **75%** relative to
-the existing Rust draft 4 verifier. It was within 1% of the Hashstone C
+On an Apple M4 Pro, the adapter was **4.06× faster** than the existing
+Rust draft 4 verifier. It was within 1% of the Hashstone C
 verifier. Neither reached the 4.02× BIP340 cost implied by 201/50.
 
 | Implementation | Median µs per call | Median paired ratio to BIP340 |
 | --- | ---: | ---: |
-| libsecp256k1 BIP340 | 15.01 | 1.00× |
-| Hashstone PR #7 libsecp521r1 | 79.63 | 5.32× |
-| libp521-rs v4 | 322.47 | 21.50× |
-| Rust fastp v4 | 79.94 | 5.34× |
+| libsecp256k1 BIP340 | 15.70 | 1.00× |
+| Hashstone PR #7 libsecp521r1 | 82.80 | 5.29× |
+| libp521-rs v4 | 336.53 | 21.50× |
+| Rust fastp v4 | 82.68 | 5.28× |
 
 The [201-unit charge](https://github.com/bitcoin-hashstone/bips/blob/621d3bb8e3ccf8643a1313177a997361cb538d52/bip-tapscript-c2.md#L338-L349)
 reflects how many witness bytes an additional check contributes in the
 draft's multisig example. BIP340 costs 50 units. At equal validation
 budget, these measurements imply about 32% more verification work for C
-and 33% more for fastp. At this BIP340 timing, parity would mean roughly
-60.4 µs per P-521 call, about a quarter less time. That estimate assumes
+and 31% more for fastp. At this BIP340 timing, parity would mean roughly
+63.1 µs per P-521 call, about a quarter less time. That estimate assumes
 signature checks dominate and the budget is fully used. No block validation
 or transaction sighash construction was measured.
 
@@ -101,7 +145,7 @@ parsed from bytes every time. No per-key preparation or batching. Reusable
 curve initialization and signing are outside the timer. Both C verifiers
 use the same compiler and binary. Times are medians across 48 rounds.
 Ratios are medians of within-round quotients. The three fastp run medians
-were 5.40×, 5.29× and 5.30× BIP340. Results depend on hardware and compiler.
+were 5.27×, 5.30× and 5.28× BIP340. Results depend on hardware and compiler.
 
 Measured on macOS 26.6.2 arm64, Apple Clang 21.0.0 with `-O3`, Rust 1.99.0
 with Cargo release settings and `rustc -C opt-level=3` for the driver,
@@ -129,9 +173,11 @@ python3 scripts/compare-fastp.py /path/to/crypto-notes /path/to/bitcoin /path/to
 python3 scripts/compare-fastp.py /path/to/crypto-notes /path/to/bitcoin /path/to/bips > rounds.csv
 ```
 
-Both commands test the adapter on all 23 published Schnorr vectors.
+Both commands test all three adapter paths on the 23 published Schnorr
+vectors and compare 32 public HD children and signatures to the v4 wallet.
 The wallet must reject an empty batch and match each result through
-its ordinary and singleton paths, including input parsing. All four verifiers must accept 64 synthetic cases and reject the same cases
+its ordinary and singleton paths, including input parsing. All four
+verifiers must accept 64 synthetic cases and reject the same cases
 after a message change. The second command writes per-round nanoseconds
 per call to stdout and summary statistics to stderr.
 
@@ -150,19 +196,19 @@ over those 63 rounds. Each ratio uses the BIP340 time within its round.
 
 | Raw key and signature bytes | µs per signature | Relative to BIP340 |
 | --- | ---: | ---: |
-| BIP340 | 15.18 | 1.00× |
-| P-521, one at a time | 81.45 | 5.36× |
-| P-521, eight pairs of points decompressed together | 68.51 | 4.52× |
+| BIP340 | 15.65 | 1.00× |
+| P-521, one at a time | 82.89 | 5.31× |
+| P-521, eight pairs of points decompressed together | 69.57 | 4.46× |
 
-The benchmark-only experiment sends 16 points to one `decompress` call,
+The public `verify_many` API sends 16 points to one `decompress` call,
 then computes eight v4 challenges and checks eight separate equations.
-It saves 15.8% of the time per signature for these full groups of valid
+It saves 16.0% of the time per signature for these full groups of valid
 inputs. It never calls `check_claims` or combines equations. Tests change
 each message and set reserved bits in each key and commitment in turn.
 
-Timed in isolation, decompression of a key and commitment took 21.96 µs
-per signature, falling to 9.10 µs with eight pairs. The SHAKE256
-challenge took 0.41 µs and the equation check took 58.89 µs. These
+Timed in isolation, decompression of a key and commitment took 22.60 µs
+per signature, falling to 9.25 µs with eight pairs. The SHAKE256
+challenge took 0.42 µs and the equation check took 59.72 µs. These
 measurements start with the inputs for each stage already prepared.
 They exclude the other stages and should not be added to the end-to-end
 measurements.
@@ -170,5 +216,4 @@ measurements.
 The script interpreter may need one signature result before it can
 determine the next check. Scheduling, incomplete groups, invalid input
 handling, cache effects and CPU differences all matter. These timings
-give no basis to change the consensus charge. The public API still
-verifies individual signatures.
+give no basis to change the consensus charge.

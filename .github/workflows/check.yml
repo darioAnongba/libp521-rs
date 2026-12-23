@@ -204,6 +204,11 @@ jobs:
           python3 -B "$ref" target/release/examples/verify 1 2
           cargo build --release --locked --example verify
           python3 -B "$ref" target/release/examples/verify 1 2
+      - name: Run the no_std verifier in WebAssembly without host imports
+        run: |
+          rustfmt --edition=2024 --check interop/fastp/checks/wasm.rs
+          rustup target add wasm32-unknown-unknown
+          python3 "$RUNNER_TEMP/hashstone-fastp/checks/wasm.py" "$PWD/bips"
       - name: Prove Rust byte operations
         run: |
           cargo install --locked --version 0.68.0 kani-verifier

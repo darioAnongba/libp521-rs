@@ -38,18 +38,34 @@ fn frame(hash: &mut Shake, data: &[u8]) {
     hash.update(data);
 }
 
-pub(super) fn challenge(r: &[u8], pk: &[u8], message: &[u8]) -> [u8; 66] {
+fn expand<const N: usize>(tag: &[u8], parts: &[&[u8]]) -> [u8; N] {
     let mut hash = Shake::v256();
     frame(&mut hash, b"libp521/v4");
     frame(&mut hash, b"SHAKE256");
-    frame(&mut hash, b"schnorr/challenge");
-    hash.update(&66u64.to_be_bytes());
-    for part in [r, pk, message] {
+    frame(&mut hash, tag);
+    hash.update(&(N as u64).to_be_bytes());
+    for part in parts {
         frame(&mut hash, part);
     }
-    let mut out = [0; 66];
+    let mut out = [0; N];
     hash.finalize(&mut out);
-    reduce(out)
+    out
+}
+
+pub(super) fn challenge(r: &[u8], pk: &[u8], message: &[u8]) -> [u8; 66] {
+    reduce(expand(b"schnorr/challenge", &[r, pk, message]))
+}
+
+pub(super) fn identifier(pk: &[u8; 66]) -> [u8; 32] {
+    expand(b"hd/id", &[pk])
+}
+
+pub(super) fn normal(chain: &[u8; 64], pk: &[u8; 66], index: u32) -> ([u8; 66], [u8; 64]) {
+    let block = expand::<130>(b"hd/normal", &[chain, pk, &index.to_be_bytes()]);
+    (
+        reduce(block[..66].try_into().unwrap()),
+        block[66..].try_into().unwrap(),
+    )
 }
 
 #[test]

@@ -3,9 +3,11 @@
 // start from the actual wire bytes, without precomputed keys or challenges.
 use super::Case;
 use fastp::{Claim, Extra, Point, Work};
+use hashstone_fastp::{Item, verify_many};
 use std::hint::black_box;
 use std::time::Instant;
 
+#[allow(dead_code)] // Only the challenge is timed separately.
 #[path = "../src/transcript.rs"]
 mod transcript;
 
@@ -21,33 +23,22 @@ fn hash(c: &Case) -> [u8; 66] {
     transcript::challenge(&c.sig[..66], &c.pk, &c.msg)
 }
 
-// Benchmark only. Share one decompression call across eight signatures,
-// then check eight distinct equations. No probabilistic batch verification.
+// Timed calls go through the standalone public API, including preparation
+// of the input list and collection of the individual results.
+fn item(c: &Case) -> Item<'_> {
+    Item {
+        public: &c.pk,
+        message: &c.msg,
+        signature: &c.sig,
+    }
+}
+
 fn eight(curve: &Extra<'_, 66>, work: &mut Work, cases: &[Case]) -> bool {
-    assert_eq!(cases.len(), 8);
-    let mut pairs = [[[0; 67]; 2]; 8];
-    for (dst, c) in pairs.iter_mut().zip(cases) {
-        if (c.pk[0] | c.sig[0]) & 0x7e != 0 {
-            return false;
-        }
-        *dst = [sec(&c.pk), sec(&c.sig[..66])];
-    }
-    let mut points = [Point([[0; 66]; 2]); 16];
-    if curve
-        .decompress(work, &mut points, pairs.as_flattened().as_flattened())
-        .is_err()
-    {
-        return false;
-    }
-    points.chunks_exact(2).zip(cases).all(|(p, c)| {
-        let claim = Claim {
-            key: p[0],
-            r: p[1],
-            h: hash(c),
-            s: c.sig[66..].try_into().unwrap(),
-        };
-        curve.check_claim(work, &claim).is_ok()
-    })
+    let items: [_; 8] = std::array::from_fn(|i| item(&cases[i]));
+    let mut results = [false; 8];
+    let ok = verify_many(curve, work, &items, &mut results);
+    black_box(results);
+    ok
 }
 
 fn per_signature<T>(items: &[T], group: usize, passes: usize, mut op: impl FnMut(&[T])) -> f64 {
@@ -62,6 +53,13 @@ fn per_signature<T>(items: &[T], group: usize, passes: usize, mut op: impl FnMut
 }
 
 pub(super) fn run(curve: &Extra<'_, 66>, work: &mut Work, cases: &mut [Case], test_only: bool) {
+    // Exercise all partial groups and every boundary out to 64 unique keys.
+    let items: Vec<_> = cases.iter().map(item).collect();
+    for end in 1..=items.len() {
+        let mut results = vec![false; end];
+        assert!(verify_many(curve, work, &items[..end], &mut results));
+        assert!(results.into_iter().all(|b| b));
+    }
     for group in cases.chunks_exact_mut(8) {
         assert!(eight(curve, work, group));
         for i in 0..8 {
