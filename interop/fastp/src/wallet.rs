@@ -73,6 +73,27 @@ pub(super) fn follows(parent_depth: u8, depth: u8, index: u32, requested: u32) -
     requested < (1 << 31) && index == requested && parent_depth.checked_add(1) == Some(depth)
 }
 
+pub(super) fn child_bytes(
+    depth: u8,
+    fingerprint: &[u8; 32],
+    index: u32,
+    chain: &[u8; 64],
+    point: &Point<66>,
+) -> Option<[u8; 146]> {
+    if index >= 1 << 31 {
+        return None;
+    }
+    let mut out = [0; 146];
+    out[..7].copy_from_slice(b"P521\x04\x01\x01");
+    out[7] = depth.checked_add(1)?;
+    out[8..12].copy_from_slice(&fingerprint[..4]);
+    out[12..16].copy_from_slice(&index.to_be_bytes());
+    out[16..80].copy_from_slice(chain);
+    out[80..].copy_from_slice(&point.0[0]);
+    out[80] |= (point.0[1][65] & 1) << 7;
+    Some(out)
+}
+
 impl<'a> PublicNode<'a> {
     /// Reject private envelopes, other profiles, invalid root metadata and invalid keys.
     pub fn parse(curve: &Extra<'_, 66>, work: &mut Work, raw: &'a [u8]) -> Option<Self> {
@@ -107,6 +128,23 @@ impl<'a> PublicNode<'a> {
     /// Chain code used for public derivation.
     pub fn chain(&self) -> &[u8; 64] {
         self.bytes[16..80].try_into().unwrap()
+    }
+
+    /// Derive a public v4 envelope at exactly this non-hardened index.
+    /// Returns None for hardened indices, depth overflow or an invalid sum.
+    /// Parse the returned bytes to continue down a watch-only path.
+    pub fn derive_child(
+        &self,
+        curve: &Extra<'_, 66>,
+        work: &mut Work,
+        index: u32,
+    ) -> Option<[u8; 146]> {
+        if index >= 1 << 31 || self.depth() == u8::MAX {
+            return None;
+        }
+        let (tweak, chain) = transcript::normal(self.chain(), self.key.bytes, index);
+        let point = curve.add_public_tweak(work, &self.key.point, &tweak).ok()?;
+        child_bytes(self.depth(), &self.key.identifier(), index, &chain, &point)
     }
 
     /// Check a supplied non-hardened child at the caller's requested index.

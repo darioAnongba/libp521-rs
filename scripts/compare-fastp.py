@@ -51,6 +51,11 @@ def prepare(notes, temp):
     small = temp / "small"
     run("sh", "../parts/join.sh", cwd=small)
     shutil.copy(notes / "LICENSE-MIT", small)
+    # Keep the public-only bridge separate and the upstream checkout pristine.
+    bridge = adapter / "public_tweak.rs"
+    bridge.rename(small / "rust/src/public_tweak.rs")
+    with (small / "rust/src/public.rs").open("a", encoding="utf8") as module:
+        module.write('\ninclude!("public_tweak.rs");\n')
     small.rename(adapter / "upstream")
     return adapter
 
@@ -101,13 +106,33 @@ def compare(args, temp):
     with (args.bips / "bip-p521-schnorr/test-vectors.csv").open(encoding="utf8", newline="") as f:
         data = "".join(",".join(row[field] for field in ("public key", "message", "signature", "verification result"))
                        + "\n" for row in csv.DictReader(f))
-    mode = ["--test"] if args.test else ["--stages"] if args.stages else []
+    if args.report:
+        for mode in ([], ["--stages"], ["--children"]):
+            report = run(program, *mode, cwd=temp, input=data, stdout=subprocess.PIPE).stdout
+            sys.stdout.write(report)
+            summarize(report, mode)
+        return
+    mode = ["--test"] if args.test else ["--stages"] if args.stages else ["--children"] if args.children else []
     report = run(program, *mode, cwd=temp, input=data, stdout=subprocess.PIPE).stdout
     if args.test:
         return
     sys.stdout.write(report)
+    summarize(report, mode)
+
+
+def summarize(report, mode):
     rows = list(csv.DictReader(report.splitlines()))
-    if args.stages:
+
+    def ratio(a, b):
+        return statistics.median(float(row[a]) / float(row[b]) for row in rows)
+
+    if "--children" in mode:
+        for name in ("rust_child_ns", "fastp_child_ns"):
+            median = statistics.median(float(row[name]) for row in rows)
+            print(f"{name}: median {median:.1f} ns per child", file=sys.stderr)
+        print(f"public HD speedup {ratio('rust_child_ns', 'fastp_child_ns'):.3f}x", file=sys.stderr)
+        return
+    if "--stages" in mode:
         for name in list(rows[0])[1:]:
             median = statistics.median(float(row[name]) for row in rows)
             suffix = ""
@@ -116,6 +141,7 @@ def compare(args, temp):
                 suffix = f", paired BIP340 ratio {relative:.3f}x"
             print(f"{name}: median {median:.1f} ns per signature{suffix}", file=sys.stderr)
         return
+    print(f"single verification speedup {ratio('rust_v4_ns', 'fastp_v4_ns'):.3f}x", file=sys.stderr)
     for name in ("bip340_ns", "core_p521_ns", "rust_v4_ns", "fastp_v4_ns"):
         times = [float(row[name]) for row in rows]
         ratios = [t / float(row["bip340_ns"]) for t, row in zip(times, rows)]
@@ -130,6 +156,8 @@ if __name__ == "__main__":
     parser.add_argument("bips", type=Path, nargs="?")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--stages", action="store_true", help="profile fastp verification stages")
+    mode.add_argument("--children", action="store_true", help="derive 100 public HD siblings")
+    mode.add_argument("--report", action="store_true", help="run all three comparisons on one build")
     mode.add_argument("--standalone", type=Path, help="export the no_std verifier into a new directory")
     mode.add_argument("--test", action="store_true", help="only check correctness")
     args = parser.parse_args()

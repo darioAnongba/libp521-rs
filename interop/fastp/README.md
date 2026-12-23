@@ -65,13 +65,23 @@ new adapter, its transcript, or Bitcoin consensus integration.
 ## Watch-only wallet checks
 
 `PublicNode::parse` accepts a 146-byte public draft 4 HD envelope.
+Given an authenticated public parent, derive a child at the exact index
+with `parent.derive_child(curve, work, index)`. The result is a complete
+146-byte public envelope. Parse that envelope to derive another level.
+Hardened indices, depth overflow and infinity return `None`. No index is
+silently skipped. A zero tweak keeps the point and updates the envelope.
+
+The export adds [one public operation](public_tweak.rs) to its private
+copy of fastp. It uses the pinned backend's complete point sum and affine
+conversion. The checkout stays untouched. This bridge is variable time,
+uses internal APIs and has no upstream proof. Keep it on public data.
+
 Use `parent.verify_child(curve, work, requested_index, &child)` with a
 trusted parent and a supplied child. It checks depth, parent fingerprint,
 the requested non-hardened index, the full 64-byte chain code and the
 child point including parity. The child key can then verify a signature
 using `child.key().verify(...)`. The caller authenticates the parent and
-chooses the index independently. This API cannot derive a missing child,
-verify a hardened step or establish wallet ownership.
+chooses the index independently. Only the private wallet can derive a hardened child.
 
 The [wallet reference](https://github.com/Roasbeef/libp521/tree/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14)
 defines the HD bytes. These checks are separate from the Schnorr BIP.
@@ -180,6 +190,16 @@ its ordinary and singleton paths, including input parsing. All four
 verifiers must accept 64 synthetic cases and reject the same cases
 after a message change. The second command writes per-round nanoseconds
 per call to stdout and summary statistics to stderr.
+
+## Public HD derivation
+
+Run the same comparison with `--children` to measure 100 non-hardened
+siblings (indices 0 through 99) of a parsed public parent. Each call
+includes the fingerprint and serialization of all 146 bytes. The driver
+compares each envelope before timing, alternates order and drops two
+warmups before recording 16 rounds. Use `--report` for the single,
+grouped and public HD measurements on one build. Each measurement emits
+a separate CSV table. Timings are informational.
 
 ## Where the time goes
 

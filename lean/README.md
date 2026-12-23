@@ -54,7 +54,7 @@ theorems cover the following parts of the verifier.
   The `Contract` hypothesis requires strict response bounds and the same
   verdict on decoded points as the reference equation.
 
-[FastpWallet.lean](FastpWallet.lean) adds ten theorems for the public v4
+[FastpWallet.lean](FastpWallet.lean) adds twelve theorems for the public v4
 wallet. A cached point must match its packed bytes. If decompression
 succeeds, the backend must return the decoded pairs in input order.
 Under these conditions, shared decompression and the individual fallback
@@ -69,6 +69,12 @@ index, `public_child_exact` relates the chain code and point check to
 bounded x coordinates, multiplication by one, commutativity for the two
 points and the backend contract. The caller supplies a trusted parent.
 The theorem concerns the key and chain code. Metadata checks are separate.
+
+For derivation, `derive_exact` matches the point and chain code returned
+by the reference public child function and adds the envelope depth bound.
+The backend must implement public addition including rejection of infinity.
+The model assumes the decoded parent is correct. `derived_envelope`
+substitutes the verified fingerprint into the draft record layout.
 
 The five [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
 packed66 conversion, the signed digit operation and the 66-byte reducer.

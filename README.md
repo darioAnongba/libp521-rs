@@ -12,8 +12,8 @@ same byte vectors as the Go and Lean implementations.
 > incompatibly. Never use them to secure funds. P-521 is a classical curve.
 
 The separate [draft 4 public verifier](interop/fastp/README.md) runs with
-`no_std`, without an allocator or RustCrypto. It checks Schnorr signatures
-and supplied non-hardened public HD children. The wallet crate below still
+`no_std`, without an allocator or RustCrypto. It verifies Schnorr signatures
+and can derive or check non-hardened public HD children. The wallet crate below still
 uses RustCrypto.
 
 ## What works

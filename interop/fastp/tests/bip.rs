@@ -107,6 +107,19 @@ fn public_wallet_path() {
         assert_eq!(node.as_bytes(), &raw[i]);
     }
     assert!(!nodes[0].verify_child(&verifier, &mut work, 0x8000_0007, &nodes[1]));
+    assert!(
+        nodes[0]
+            .derive_child(&verifier, &mut work, 0x8000_0007)
+            .is_none()
+    );
+    let child = nodes[1].derive_child(&verifier, &mut work, 42).unwrap();
+    assert_eq!(child, raw[2]);
+    let next = PublicNode::parse(&verifier, &mut work, &child).unwrap();
+    assert_eq!(next.derive_child(&verifier, &mut work, 17), Some(raw[3]));
+    let mut deep = raw[1];
+    deep[7] = 255;
+    let last = PublicNode::parse(&verifier, &mut work, &deep).unwrap();
+    assert!(last.derive_child(&verifier, &mut work, 0).is_none());
     assert!(nodes[1].verify_child(&verifier, &mut work, 42, &nodes[2]));
     assert!(nodes[2].verify_child(&verifier, &mut work, 17, &nodes[3]));
     assert!(!nodes[2].verify_child(&verifier, &mut work, 18, &nodes[3]));
@@ -127,4 +140,33 @@ fn public_wallet_path() {
     substitute[80..].copy_from_slice(&raw[0][80..]);
     let other = PublicNode::parse(&verifier, &mut work, &substitute).unwrap();
     assert!(!nodes[1].verify_child(&verifier, &mut work, 42, &other));
+}
+
+#[test]
+fn public_tweak_exceptions() {
+    use fastp::{Point, Secret};
+    let mut work = Work::new();
+    let mut storage = vec![0; CURVE_WORDS];
+    let mut extra = vec![0; EXTRA_WORDS];
+    let curve = P521::new(&mut storage, &mut work, Cpu::detect()).unwrap();
+    let verifier = curve.extend(&mut extra, &mut work).unwrap();
+    let mut one = [0; 66];
+    one[65] = 1;
+    let mut two = one;
+    two[65] = 2;
+    let g = curve.public_key(&mut work, &Secret(one)).unwrap();
+    let twice = curve.public_key(&mut work, &Secret(two)).unwrap();
+    let order = bytes::<66>(concat!(
+        "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "fa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409"
+    ));
+    let mut negative_one = order;
+    negative_one[65] -= 1;
+    let mut add = |p, t| verifier.add_public_tweak(&mut work, &p, &t);
+    assert_eq!(add(g, [0; 66]), Ok(g));
+    assert_eq!(add(g, one), Ok(twice));
+    assert!(add(g, negative_one).is_err());
+    assert!(add(g, order).is_err());
+    assert!(add(Point([[0; 66]; 2]), one).is_err());
+    assert_eq!(add(twice, negative_one), Ok(g));
 }

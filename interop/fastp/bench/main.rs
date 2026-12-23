@@ -105,6 +105,7 @@ fn check_wallet(verifier: &hashstone_fastp::Extra<'_, 66>, work: &mut Work) {
         let node = PublicNode::parse(verifier, work, &encoded).unwrap();
         for index in [0, 1, 17, 42, 255, 65536, 0x1234_5678, 0x7fff_ffff] {
             let raw = parent.child(index).unwrap().to_public();
+            assert_eq!(node.derive_child(verifier, work, index), Some(raw));
             let child = PublicNode::parse(verifier, work, &raw).unwrap();
             assert!(node.verify_child(verifier, work, index, &child));
             assert!(!node.verify_child(verifier, work, index ^ 1, &child));
@@ -116,6 +117,44 @@ fn check_wallet(verifier: &hashstone_fastp::Extra<'_, 66>, work: &mut Work) {
         }
     }
     eprintln!("32 public HD children and associated signatures matched the v4 wallet");
+}
+
+// Both implementations start with a parsed parent, derive the same 100
+// siblings and return the entire public envelope, including its origin.
+fn children(curve: &hashstone_fastp::Extra<'_, 66>, work: &mut Work) {
+    use hashstone_fastp::PublicNode;
+    use p521_bitcoin::v4::hd::Node;
+    let parent = Node::master(&[42; 32])
+        .unwrap()
+        .child(0x8000_0007)
+        .unwrap()
+        .neuter();
+    let raw = parent.to_public();
+    let watch = PublicNode::parse(curve, work, &raw).unwrap();
+    let baseline = |i| parent.child(i).unwrap().to_public();
+    let mut fast = |i| watch.derive_child(curve, work, i).unwrap();
+    for i in 0..100 {
+        assert_eq!(baseline(i), fast(i));
+    }
+    fn measure(mut child: impl FnMut(u32) -> [u8; 146]) -> f64 {
+        let start = Instant::now();
+        for i in 0..100 {
+            black_box(child(black_box(i)));
+        }
+        start.elapsed().as_secs_f64() * 1e9 / 100.
+    }
+    println!("round,rust_child_ns,fastp_child_ns");
+    for round in 0..18 {
+        let (old, new) = if round % 2 == 0 {
+            (measure(baseline), measure(&mut fast))
+        } else {
+            let new = measure(&mut fast);
+            (measure(baseline), new)
+        };
+        if round >= 2 {
+            println!("{},{old:.2},{new:.2}", round - 1);
+        }
+    }
 }
 
 fn main() {
@@ -205,6 +244,9 @@ fn main() {
         c.msg[0] ^= 1;
     }
     eprintln!("23 draft vectors, 64 synthetic cases and 64 changed messages passed");
+    if std::env::args().any(|a| a == "--children") {
+        return children(&verifier, &mut work);
+    }
     let test_only = std::env::args().any(|a| a == "--test");
     if test_only || std::env::args().any(|a| a == "--stages") {
         return stages::run(&verifier, &mut work, &mut cases, test_only);

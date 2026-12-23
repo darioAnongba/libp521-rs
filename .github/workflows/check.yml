@@ -191,7 +191,13 @@ jobs:
       - name: Check both Rust verifiers against the draft and the C libraries
         run: |
           rustfmt --edition=2024 --check interop/fastp/bench/main.rs
-          python3 scripts/compare-fastp.py notes core bips --test
+          rustfmt --edition=2024 --check interop/fastp/public_tweak.rs
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            lscpu
+            python3 scripts/compare-fastp.py notes core bips --report
+          else
+            python3 scripts/compare-fastp.py notes core bips --test
+          fi
           python3 scripts/compare-fastp.py notes --standalone "$RUNNER_TEMP/hashstone-fastp"
       - name: Check portable and assembly builds against the Python reference
         run: |

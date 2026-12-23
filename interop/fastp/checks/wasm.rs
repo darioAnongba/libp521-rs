@@ -41,5 +41,13 @@ pub extern "C" fn check() -> u32 {
     assert!(nodes[1].verify_child(&verifier, &mut work, 42, &nodes[2]));
     assert!(nodes[2].verify_child(&verifier, &mut work, 17, &nodes[3]));
     assert!(!nodes[2].verify_child(&verifier, &mut work, 42, &nodes[3]));
+    assert_eq!(
+        nodes[1].derive_child(&verifier, &mut work, 42).as_ref(),
+        Some(NODES[2])
+    );
+    assert_eq!(
+        nodes[2].derive_child(&verifier, &mut work, 17).as_ref(),
+        Some(NODES[3])
+    );
     CASES.len() as u32
 }

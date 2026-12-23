@@ -169,4 +169,46 @@ theorem public_child_exact (check : Check) (ok : Contract check)
   · simp [publicChild, index, secOk, derived, finite, guard]
     rw [and_comm, eq_comm (a := childChain)]
 
+-- The public-only bridge must return the affine sum and fail on infinity.
+-- Treat the implementation of the group operation as a backend contract.
+abbrev AddPublic := J → Nat → Option J
+
+def AddContract (add : AddPublic) : Prop :=
+  ∀ p t, t < n → add p t =
+    if (plus [p,base t]).z = 0 then none else some (plus [p,base t])
+
+def childPoint (add : AddPublic) (p : J) (chain : Bytes) (depth i : Nat) :
+    Option (J × Bytes) := do
+  guard (depth < 255 ∧ i < 2^31)
+  let (t,cc) := normal chain (pack p) i
+  let q ← add p t
+  return (q,cc)
+
+theorem derive_exact (add : AddPublic) (ok : AddContract add) (p : J) (raw chain : Bytes)
+    (depth i : Nat) (decoded : unpackSEC raw = some p) :
+    (childPoint add p chain depth i).map (fun (q,cc) => (sec q,cc)) =
+    if depth < 255 then publicChild shake (raw,chain) i else none := by
+  by_cases hd : depth < 255
+  · by_cases hi : i < 2^31
+    · generalize h : P521.Spec.split shake "hd/normal" [chain, pack p, be 4 i] = v
+      obtain ⟨t,cc⟩ := v
+      have small : t < n := by
+        have eq := congrArg Prod.fst h
+        simp only [P521.Spec.split] at eq
+        rw [← eq]
+        exact Nat.mod_lt _ (by decide)
+      by_cases inf : (plus [p,base t]).z = 0 <;>
+        simp [childPoint, publicChild, hd, hi, decoded, normal_exact, h, ok p t small, inf, guard] <;> rfl
+    · simp [childPoint, publicChild, hd, hi, guard]
+      rfl
+  · simp [childPoint, hd, guard]
+
+-- The packed public envelope matches the draft's hdRecord encoding.
+theorem derived_envelope (p q : J) (cc : Bytes) (depth i : Nat) :
+    text "P521" ++ #[4,1,1,(depth+1).toUInt8] ++
+      (Wire.transcript shake 32 "hd/id" [pack p]).extract 0 4 ++ be 4 i ++ cc ++ pack q =
+    text "P521" ++ #[4,1,1,(depth+1).toUInt8] ++
+      fingerprint shake (pack p) ++ be 4 i ++ cc ++ pack q := by
+  rw [fingerprint_exact]
+
 end Fastp.Wallet
