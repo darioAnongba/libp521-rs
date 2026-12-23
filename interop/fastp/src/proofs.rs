@@ -63,3 +63,108 @@ fn public_child_index() {
             && received & 0x8000_0000 == 0,
     );
 }
+
+// Use an independent unsigned addition to undo the signed Rust loop.
+// Covers the first pass and every valid input to the optional second pass.
+#[kani::proof]
+#[kani::unwind(68)]
+fn subtract_whole() {
+    let original: [u8; 66] = kani::any();
+    let mut bytes = original;
+    let q = if kani::any() {
+        kani::assume(original >= transcript::ORDER);
+        1
+    } else {
+        u16::from(original[0] / 2)
+    };
+    transcript::subtract(&mut bytes, i32::from(q));
+    let mut carry = 0u16;
+    for i in (0..66).rev() {
+        let sum = u16::from(bytes[i]) + q * u16::from(transcript::ORDER[i]) + carry;
+        assert_eq!(sum as u8, original[i]);
+        carry = sum >> 8;
+    }
+    assert_eq!(carry, 0);
+}
+
+#[kani::proof]
+fn public_child_envelope() {
+    let depth: u8 = kani::any();
+    let id: [u8; 32] = kani::any();
+    let index: u32 = kani::any();
+    let chain: [u8; 64] = kani::any();
+    let point = fastp::Point::<66>(kani::any());
+    kani::assume(point.0[0][0] <= 1);
+    let raw = super::wallet::child_bytes(depth, &id, index, &chain, &point);
+    assert_eq!(raw.is_some(), depth != 255 && index < 0x8000_0000);
+    if let Some(bytes) = raw {
+        assert!(super::wallet::header(&bytes));
+        assert_eq!(bytes[7], depth + 1);
+        assert_eq!(&bytes[8..12], &id[..4]);
+        assert_eq!(u32::from_be_bytes(bytes[12..16].try_into().unwrap()), index);
+        assert_eq!(&bytes[16..80], &chain);
+        let mut sec = [0; 67];
+        assert!(compressed(&bytes[80..], &mut sec));
+        assert_eq!(sec[0], 2 + point.0[1][65] % 2);
+        assert_eq!(&sec[1..], &point.0[0]);
+    }
+}
+
+// Compare the actual streaming interface to a flat reference layout.
+// The constants and offsets are independent of the framing loop.
+fn trace<const N: usize, const LEN: usize>(tag: &[u8], parts: &[&[u8]]) -> [u8; LEN] {
+    let mut bytes = [0; LEN];
+    let mut used = 0;
+    transcript::absorb::<N>(tag, parts, |part| {
+        bytes[used..used + part.len()].copy_from_slice(part);
+        used += part.len();
+    });
+    assert_eq!(used, LEN);
+    assert_eq!(&bytes[..8], &10u64.to_be_bytes());
+    assert_eq!(&bytes[8..18], b"libp521/v4");
+    assert_eq!(&bytes[18..26], &8u64.to_be_bytes());
+    assert_eq!(&bytes[26..34], b"SHAKE256");
+    bytes
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn hd_transcripts() {
+    let key: [u8; 66] = kani::any();
+    let chain: [u8; 64] = kani::any();
+    let index: u32 = kani::any();
+    let id = trace::<32, 129>(b"hd/id", &[&key]);
+    assert_eq!(&id[34..42], &5u64.to_be_bytes());
+    assert_eq!(&id[42..47], b"hd/id");
+    assert_eq!(&id[47..55], &32u64.to_be_bytes());
+    assert_eq!(&id[55..63], &66u64.to_be_bytes());
+    assert_eq!(&id[63..], &key);
+    let hd = trace::<130, 217>(b"hd/normal", &[&chain, &key, &index.to_be_bytes()]);
+    assert_eq!(&hd[34..42], &9u64.to_be_bytes());
+    assert_eq!(&hd[42..51], b"hd/normal");
+    assert_eq!(&hd[51..59], &130u64.to_be_bytes());
+    assert_eq!(&hd[59..67], &64u64.to_be_bytes());
+    assert_eq!(&hd[67..131], &chain);
+    assert_eq!(&hd[131..139], &66u64.to_be_bytes());
+    assert_eq!(&hd[139..205], &key);
+    assert_eq!(&hd[205..213], &4u64.to_be_bytes());
+    assert_eq!(&hd[213..], &index.to_be_bytes());
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn sighash_transcript() {
+    let r: [u8; 66] = kani::any();
+    let key: [u8; 66] = kani::any();
+    let msg: [u8; 32] = kani::any();
+    let data = trace::<66, 255>(b"schnorr/challenge", &[&r, &key, &msg]);
+    assert_eq!(&data[34..42], &17u64.to_be_bytes());
+    assert_eq!(&data[42..59], b"schnorr/challenge");
+    assert_eq!(&data[59..67], &66u64.to_be_bytes());
+    assert_eq!(&data[67..75], &66u64.to_be_bytes());
+    assert_eq!(&data[75..141], &r);
+    assert_eq!(&data[141..149], &66u64.to_be_bytes());
+    assert_eq!(&data[149..215], &key);
+    assert_eq!(&data[215..223], &32u64.to_be_bytes());
+    assert_eq!(&data[223..], &msg);
+}

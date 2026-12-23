@@ -76,14 +76,23 @@ The backend must implement public addition including rejection of infinity.
 The model assumes the decoded parent is correct. `derived_envelope`
 substitutes the verified fingerprint into the draft record layout.
 
-The five [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
+The nine [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
 packed66 conversion, the signed digit operation and the 66-byte reducer.
 They check that the output is canonical and canonical inputs are unchanged.
 They also check the public envelope prefix, root origin, depth increment
 without wraparound and requested non-hardened index in the Rust code.
-The exact residue theorem is in Lean. The correspondence between the Rust
-loop and the Lean steps, the modulus bytes, SHAKE256, decompression and
-`check_claim` are assumptions of the combined argument. No compiler,
+For each of the two possible subtraction calls, `subtract_whole` adds
+the multiple back with an independent unsigned loop. It recovers all
+66 original bytes with zero final carry. `public_child_envelope` checks
+every output field and the packed point round trip for a 521-bit x
+coordinate. The transcript harnesses check the production framing loop
+against fixed byte offsets for the HD identifier, normal child and
+32-byte Schnorr message layouts, with symbolic input bytes.
+
+The residue theorem is in Lean. The correspondence of the two models,
+the modulus constant, the callers' choice of tags and inputs, arbitrary
+message lengths in Rust, SHAKE256, point operations and `check_claim`
+remain assumptions of the combined argument. No compiler,
 assembly, timing, signing, batch or consensus claim follows.
 
 See the [adapter instructions](../interop/fastp/README.md) to reproduce

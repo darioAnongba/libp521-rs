@@ -102,9 +102,9 @@ python3 -B /path/to/bips/bip-p521-schnorr/differential.py target/release/example
 ```
 
 The default feature enables upstream assembly. Kani runs with the portable
-backend and checks the actual Rust header conversion, the signed byte
-operation, the canonical range of the reducer and two public HD metadata
-checks. Repeat the Python commands with seeds 2, 3 and 4 in place of 1.
+backend. Nine harnesses cover packed keys, the signed byte operation,
+both whole subtractions, canonical reduction, public HD metadata and
+serialization, and transcript framing for HD and 32-byte sighashes. Repeat the Python commands with seeds 2, 3 and 4 in place of 1.
 The unmodified driver gave zero mismatches across all four seeds with
 five keys per seed on both builds, 520 cases per build. The Rust example checks
 the single, cached and grouped APIs against each other for every input.

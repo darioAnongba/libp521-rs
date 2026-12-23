@@ -14,7 +14,7 @@ pub(super) fn subtract_digit(input: u8, order: u8, multiple: i32, carry: i32) ->
     (value as u8, value >> 8)
 }
 
-fn subtract(x: &mut [u8; 66], multiple: i32) {
+pub(super) fn subtract(x: &mut [u8; 66], multiple: i32) {
     let mut carry = 0;
     for (byte, order) in x.iter_mut().zip(ORDER).rev() {
         (*byte, carry) = subtract_digit(*byte, order, multiple, carry);
@@ -33,20 +33,25 @@ pub(super) fn reduce(mut x: [u8; 66]) -> [u8; 66] {
     x
 }
 
-fn frame(hash: &mut Shake, data: &[u8]) {
-    hash.update(&(data.len() as u64).to_be_bytes());
-    hash.update(data);
+// Keep the bytes sent to SHAKE observable without running the permutation
+// in the model checker. The production sink forwards each slice directly.
+pub(super) fn absorb<const N: usize>(tag: &[u8], parts: &[&[u8]], mut sink: impl FnMut(&[u8])) {
+    fn frame(sink: &mut impl FnMut(&[u8]), data: &[u8]) {
+        sink(&(data.len() as u64).to_be_bytes());
+        sink(data);
+    }
+    frame(&mut sink, b"libp521/v4");
+    frame(&mut sink, b"SHAKE256");
+    frame(&mut sink, tag);
+    sink(&(N as u64).to_be_bytes());
+    for part in parts {
+        frame(&mut sink, part);
+    }
 }
 
 fn expand<const N: usize>(tag: &[u8], parts: &[&[u8]]) -> [u8; N] {
     let mut hash = Shake::v256();
-    frame(&mut hash, b"libp521/v4");
-    frame(&mut hash, b"SHAKE256");
-    frame(&mut hash, tag);
-    hash.update(&(N as u64).to_be_bytes());
-    for part in parts {
-        frame(&mut hash, part);
-    }
+    absorb::<N>(tag, parts, |bytes| hash.update(bytes));
     let mut out = [0; N];
     hash.finalize(&mut out);
     out
