@@ -10,6 +10,10 @@ times fresh and reused signing keys separately. Both signers check the
 signature before release. The private path includes parent fingerprints
 and final envelope serialization.
 
+The [fastp MuSig2 and adaptor comparison](interop/fastp/README.md#musig2-and-adaptor-benchmarks)
+times roster creation separately from a complete two-party round and
+breaks down pre-signing, verification, completion and extraction.
+
 ## Go, C and Rust on draft 4
 
 Each table measures all three implementations on one machine. Entries are

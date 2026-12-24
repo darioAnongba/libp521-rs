@@ -1,12 +1,12 @@
-# Hashstone Schnorr signatures and HD wallets with fastp
+# Hashstone P-521 wallet protocols with fastp
 
 This experimental `no_std` library signs and verifies messages for the
 [P-521 Schnorr draft](https://github.com/bitcoin-hashstone/bips/blob/621d3bb8e3ccf8643a1313177a997361cb538d52/bip-p521-schnorr.md#verification).
 It uses Anthropic's [fastp](https://github.com/anthropics/crypto-notes/tree/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000002-fast-p521-p384/code/small/rust)
 for joint decompression and `Extra::check_claim`, and `tiny-keccak` for the
-framed `libp521/v4` SHAKE256 challenge. Its only other dependency is
-`crunchy`. The adapter requires no allocator or RustCrypto dependencies.
-The original wallet and its signing, HD and MuSig2 implementations are unchanged.
+framed `libp521/v4` SHAKE256 challenge. The other dependencies are `crunchy`
+and `rand_core` for the RNG traits. The adapter requires no allocator
+or RustCrypto dependencies. The original wallet still uses RustCrypto.
 Use only synthetic data. This experiment is unaudited.
 
 ## Standalone use
@@ -66,6 +66,48 @@ point operations. The backend's upstream proofs do not cover this bridge.
 Selected buffers are wiped on drop. Moves, caller buffers, intermediate
 points, compiler temporaries and SHAKE state can retain copies. No
 end-to-end timing or erasure guarantee is implied.
+
+## MuSig2
+
+Use `musig2::Roster::<N>::new` for an agreed order or `sorted` for
+lexicographic order. Authenticate the distinct packed keys, tweaks,
+final aggregate key and message independently. Use `with_tweaks` before
+starting a session. Order all nonce pairs and shares by `signing_keys()`.
+Choose N at compile time. Storage scales linearly with N and duplicate
+checks take quadratic time. Budget for the roster and round on the stack.
+
+* Call `start` with a 32-byte message when the roster and message are known.
+* Call `preprocess` with a known roster and `bind` the message later.
+* Before the roster is known, use `Reservation::new`, then `claim` the
+  roster and `bind` one message.
+
+Supply a cryptographic RNG implementing `rand_core::TryCryptoRng`. Each
+attempt needs 32 fresh secret bytes and fails if the RNG fails. The
+package supplies no entropy source. Never fork or restore a snapshot
+with live nonces or duplicate the RNG state. The deterministic fixture
+in `checks/` is only for synthetic tests.
+
+Exchange 132-byte public nonce pairs. `Session::sign` consumes the session
+even on failure. It checks the signer's own pair and verifies its 66-byte
+share before release. `verify_share` checks an individual share. `combine`
+checks every share, applies the cumulative tweak once and verifies the
+final 132-byte signature. See `tests/protocols.rs` for worked exchanges.
+
+## Adaptor signatures
+
+Use a dedicated `adaptor::AdaptorSecret`. Anyone who sees a pre-signature
+and its completion can recover this secret. Give the signer only its
+packed point. `SigningKey::pre_sign` accepts the parsed point, original
+message and 32 fresh auxiliary bytes and checks the pre-signature before
+release. The wire format is the 66-byte packed commitment followed by
+a 66-byte canonical response. Keep the commitment parity.
+
+Use `PreSignature::parse` for the encoding and `verify` to authenticate
+it against the intended key, message and adaptor point. Both `adapt` and
+`extract` check the pre-signature, the completed signature and the secret
+against the point. Extraction also requires the identical commitment.
+These wallet protocols follow the pinned v4 reference. Only the completed
+Schnorr signatures go to the draft verifier.
 
 ## Independent signatures
 
@@ -128,11 +170,13 @@ python3 -B /path/to/bips/bip-p521-schnorr/differential.py target/release/example
 ```
 
 The default feature enables upstream assembly. Kani runs with the portable
-backend. Fourteen harnesses cover packed keys, the signed byte operation,
+backend. Twenty harnesses cover packed keys, the signed byte operation,
 both whole subtractions, canonical reduction, public HD metadata and
 serialization, strict private scalar and origin checks, the masked final
 subtraction, auxiliary XOR and transcript framing for HD and 32-byte
-messages. Repeat the Python commands with seeds 2, 3 and 4 in place of 1.
+messages. This includes the adaptor nonce, roster and nonce layouts,
+commitment parity, duplicate keys and local nonce indexing at fixed
+sizes. Repeat the Python commands with seeds 2, 3 and 4 in place of 1.
 The unmodified driver gave zero mismatches across all four seeds with
 five keys per seed on both builds, 520 cases per build. The Rust example checks
 the single, cached and grouped APIs against each other for every input.
@@ -140,7 +184,8 @@ the single, cached and grouped APIs against each other for every input.
 With Node.js and Python 3 installed, link a standalone consumer and run it
 with zero host imports. It checks all 23 draft vectors individually and
 together, reproduces the five signing vectors, and checks private and
-public derivation against the four-node HD fixture.
+public derivation against the four-node HD fixture. It also runs a
+two-party MuSig2 round and an adaptor exchange against pinned outputs.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -157,10 +202,10 @@ code also remain assumptions. See the libp521-rs proof map in
 
 On Linux, from libp521-rs, run `scripts/check-fastp-ct.sh /path/to/hashstone-fastp`
 with Valgrind, its headers and a C compiler. The test instruments a copy of
-the portable release build. It marks synthetic key, seed and auxiliary
-bytes undefined, checks two intentional violations and inspects shadow
-bits on private envelopes and responses. Public keys, commitments and
-final validity bits are marked defined. This checks specific executions.
+the portable release build. It marks synthetic keys, seeds, auxiliary
+inputs, MuSig2 entropy and adaptor secrets undefined. It checks two
+intentional violations and inspects shadow bits on private envelopes,
+shares and responses. Public keys, commitments and final validity bits are marked defined. This checks specific executions.
 
 ## Constrained target
 
@@ -174,19 +219,23 @@ python3 -B checks/cortex.py /path/to/bips
 ```
 
 With Rust 1.99.0 at `-O`, the emulator recorded the following instruction
-hooks. The checks include draft vector 0 and the pinned HD fixture
-`m/7'/42`. Initialization is outside the intervals. Counts include the
-checkpoint calls and do not predict hardware latency.
+hooks. The checks include draft vector 0, the pinned HD fixture
+`m/7'/42`, an adaptor exchange and a two-party session with fixture
+entropy. Initialization and roster setup are outside the intervals.
+Counts include the checkpoint calls and do not predict hardware latency.
 
 | Operation | Instruction hooks |
 | --- | ---: |
-| Verify from bytes | 9,376,927 |
-| Derive public child 42 | 9,230,653 |
-| Sign with self-check | 15,438,308 |
-| Derive hardened private child | 2,030,622 |
-| Derive normal private child | 2,030,612 |
+| Verify from bytes | 9,376,935 |
+| Derive public child 42 | 9,230,661 |
+| Sign with self-check | 15,438,140 |
+| Derive hardened private child | 2,030,630 |
+| Derive normal private child | 2,030,620 |
+| Pre-sign with self-check | 16,954,308 |
+| Complete with checks | 24,927,036 |
+| Two-party MuSig2 round | 128,256,934 |
 
-The stack touched 491,456 of 524,288 bytes, including initialization,
+The stack touched 498,736 of 524,288 bytes, including initialization,
 tables and working memory. The watermark scans RAM prefilled with
 `0xa5` and can miss writes of that value. This is a measurement of
 this build and path, not a worst-case bound. Firmware, interrupts and
@@ -255,6 +304,10 @@ All five rows with secret material must reproduce the published signatures.
 `--test`, `--private` and `--report` also compare 224 complete private and
 public envelopes and associated signatures across 32 synthetic roots,
 including the largest hardened and normal indices.
+`--test`, `--protocols` and `--report` mix one RustCrypto signer with one
+fastp signer in 32 MuSig2 rounds. The wallets check each other's shares
+and produce identical signatures. The same runs compare 32 adaptor
+exchanges across message lengths from zero to 1,024 bytes.
 The wallet must reject an empty batch and match each result through
 its ordinary and singleton paths, including input parsing. All four
 verifiers must accept 64 synthetic cases and reject the same cases
@@ -288,6 +341,38 @@ of within-round ratios. The signing workload uses 32-byte messages and
 driver at `-C opt-level=3`, default assembly, CPU flags `0x1019c`.
 These wallet measurements do not change the verification cost above.
 
+## MuSig2 and adaptor benchmarks
+
+Run the comparison with `--protocols` for these Apple M4 Pro measurements.
+The baseline is the unchanged RustCrypto wallet at `d76b76c`.
+
+| Operation | RustCrypto | fastp | Paired speedup |
+| --- | ---: | ---: | ---: |
+| Two-key roster | 280.59 µs | 83.20 µs | 3.38× |
+| Two-party MuSig2 round | 3,175.10 µs | 993.98 µs | 3.20× |
+| Adaptor pre-sign | 393.89 µs | 138.86 µs | 2.83× |
+| Verify pre-signature | 312.45 µs | 92.79 µs | 3.38× |
+| Complete signature | 702.26 µs | 195.01 µs | 3.58× |
+| Extract secret | 711.46 µs | 186.91 µs | 3.81× |
+
+Both roster timings start with packed public keys. A round reuses an
+untweaked roster and two signing keys. It includes fresh OS randomness,
+two message-bound nonce pairs, two self-checked shares, combination with
+both share checks and final verification. It excludes transport and
+roster creation. The RustCrypto signers reuse cached public keys.
+
+Pre-signing includes its self-check. Both wallets reuse parsed public keys,
+adaptor points and pre-signatures for subsequent operations. Completion
+and extraction each check both equations and the adaptor point. All
+messages are 32 bytes. The adaptor cases use synthetic auxiliary inputs.
+
+Three fresh processes each ran two warmups and 16 recorded rounds,
+alternating order and timing 16 calls per operation per wallet. The table
+shows medians across 48 rounds and medians of the paired ratios.
+macOS 26.6.2 arm64, Rust 1.99.0 release builds, driver at
+`-C opt-level=3`, default assembly, CPU flags `0x1019c`. These timings
+measure wallet work and say nothing about block validation cost.
+
 ## Public HD derivation
 
 Run the same comparison with `--children` to measure 100 non-hardened
@@ -295,8 +380,8 @@ siblings (indices 0 through 99) of a parsed public parent. Each call
 includes the fingerprint and serialization of all 146 bytes. The driver
 compares each envelope before timing, alternates order and drops two
 warmups before recording 16 rounds. Use `--report` for the single,
-grouped, public HD and private wallet measurements on one build. Each measurement emits
-a separate CSV table. Timings are informational.
+grouped, public HD, private wallet and protocol measurements on one build.
+Each measurement emits a separate CSV table. Timings are informational.
 
 ## Where the time goes
 

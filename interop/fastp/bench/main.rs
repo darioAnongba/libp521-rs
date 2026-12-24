@@ -4,6 +4,7 @@ use p521_bitcoin::v4::{PublicKey, SigningKey, batch};
 use std::{hint::black_box, io::BufRead, time::Instant};
 
 mod private;
+mod protocols;
 mod stages;
 
 unsafe extern "C" {
@@ -91,6 +92,27 @@ fn time(cases: &[Case], mut f: impl FnMut(&Case) -> bool) -> f64 {
         }
     }
     start.elapsed().as_secs_f64() * 1e9 / (cases.len() * PASSES) as f64
+}
+
+fn pair<A, B>(
+    count: usize,
+    round: usize,
+    mut old: impl FnMut(usize) -> A,
+    mut new: impl FnMut(usize) -> B,
+) -> [f64; 2] {
+    fn time<T>(count: usize, f: &mut impl FnMut(usize) -> T) -> f64 {
+        let start = Instant::now();
+        for i in 0..count {
+            black_box(f(black_box(i)));
+        }
+        start.elapsed().as_secs_f64() * 1e9 / count as f64
+    }
+    if round.is_multiple_of(2) {
+        [time(count, &mut old), time(count, &mut new)]
+    } else {
+        let fast = time(count, &mut new);
+        [time(count, &mut old), fast]
+    }
 }
 
 fn check_wallet(verifier: &hashstone_fastp::Extra<'_, 66>, work: &mut Work) {
@@ -251,6 +273,12 @@ fn main() {
     ));
     assert!(results.iter().zip(&published).all(|(ok, row)| *ok == row.3));
     let test_only = std::env::args().any(|a| a == "--test");
+    if test_only || std::env::args().any(|a| a == "--protocols") {
+        protocols::run(&verifier, &mut work, test_only);
+        if !test_only {
+            return;
+        }
+    }
     if test_only || std::env::args().any(|a| a == "--private") {
         private::run(&verifier, &mut work, test_only);
         if !test_only {
