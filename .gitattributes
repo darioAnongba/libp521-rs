@@ -1,0 +1,2 @@
+vendor/fastp/asm/** linguist-vendored
+vendor/fastp/rust/** linguist-vendored
