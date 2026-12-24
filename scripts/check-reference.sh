@@ -29,6 +29,7 @@ lean -DwarningAsError=true --run lean/ScalarVectors.lean > "$tmp/scalar"
 diff -u tests/vectors/scalar.txt "$tmp/scalar"
 lean -DwarningAsError=true --root=lean -o "$tmp/Wire.olean" --run lean/Wire.lean > "$tmp/wire"
 lean -DwarningAsError=true --root=lean -o "$tmp/Envelope.olean" lean/Envelope.lean
+lean -DwarningAsError=true --root=lean -o "$tmp/FastpBackend.olean" lean/FastpBackend.lean
 if [ "$draft" = v4 ]; then
     lean -DwarningAsError=true --root=lean -o "$tmp/Fastp.olean" lean/Fastp.lean
     lean -DwarningAsError=true --root=lean -o "$tmp/FastpWallet.olean" lean/FastpWallet.lean

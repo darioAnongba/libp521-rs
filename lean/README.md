@@ -35,9 +35,27 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Invariants](Invariants.lean) | Valid rows satisfy the weighted batch equation | Completeness for arbitrary weights. No soundness bound |
 | [Invariants](Invariants.lean) | Verified adaptor completion and recovery modulo the concrete order | Assumes the same commitment and challenge |
 
+## Wallet backend for all three drafts
+
+[FastpBackend.lean](FastpBackend.lean) compiles against all three pins.
+The six byte subtraction and reduction results below support
+`draw_bytes_exact` and `draw_hash` for masked and unmasked draws.
+`short_challenge` covers reduction of the padded 32-byte challenge.
+`weighted_fold` shows that valid rows remain valid when accumulated with
+arbitrary weights. `coalesce` shows that adjacent contributions of the same
+key can share a product under the stated group laws. This is a completeness
+result. It gives no bound on accepting a bad batch.
+
+The [shared Rust scalar routines](../interop/fastp/src/scalar_bytes.rs)
+are checked by selected Kani harnesses below. The Lean models do not
+establish correspondence to compiled Rust, SHAKE internals, prepared
+table save and restore, the curve bridge or assembly. The generator,
+verifier schedules, Montgomery and inversion models above describe the
+RustCrypto reference exclusively.
+
 ## Experimental fastp wallet
 
-[Fastp.lean](Fastp.lean) is built only with the v4 checkout. Its nine
+[Fastp.lean](Fastp.lean) is built only with the v4 checkout. Together with the shared reducer its nine
 theorems cover the following parts of the verifier.
 
 - `decode_exact` shows that the packed66 header test, SEC1 conversion and
@@ -100,7 +118,7 @@ share, pre-signature and final signature checks. The retry theorem models
 a consumed handle. Rust move tests check the API separately. Neither
 establishes RNG freshness or rollback resistance.
 
-The twenty [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
+The twenty-one [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
 packed66 conversion, the signed digit operation and the 66-byte reducer.
 They check that the output is canonical and canonical inputs are unchanged.
 They also check the public envelope prefix, root origin, depth increment
@@ -113,7 +131,8 @@ coordinate. The transcript harnesses check the production framing loop
 against fixed byte offsets for the HD identifier, normal child and
 32-byte Schnorr message layouts, with symbolic input bytes.
 
-The private harnesses check the strict scalar predicate, private metadata
+`canonical_response` checks strict response bounds, allowing zero.
+The private harnesses check the nonzero scalar predicate, private metadata
 and masked final subtraction for every 66-byte intermediate. The first
 subtraction is shared with the public reducer. The harness calls the same
 final pass with symbolic scratch space, excluding the wipe on drop.
@@ -149,6 +168,8 @@ envelope. Decoding selects exactly the same metadata as the header parser
 and preserves the chain and key bytes. Encoding replaces every byte of
 an arbitrary destination and round trips valid metadata with any payload.
 These checks stop before curve membership and scalar arithmetic.
+
+Scalar and wide checks target the frozen [RustCrypto reference](../interop/rustcrypto).
 
 [Twenty scalar harnesses](../verify/scalar.rs) and [ten wide arithmetic
 harnesses](../verify/wide.rs) run separately with
