@@ -1,0 +1,25 @@
+[package]
+name = "p521-reference"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/darioAnongba/libp521-rs"
+description = "Experimental packed P-521 Schnorr, HD keys and MuSig2 for Bitcoin research"
+publish = false
+
+[dependencies]
+p521 = { version = "0.14.1", default-features = false, features = ["arithmetic", "precomputed-tables", "std"] }
+primeorder = { version = "0.14", default-features = false }
+sha3 = { version = "0.11", features = ["zeroize"] }
+zeroize = "1.8"
+getrandom = "0.4"
+
+[dev-dependencies]
+primefield = { version = "0.14", default-features = false }
+hex = "0.4"
+
+[lib]
+doctest = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(p521_ct)', 'cfg(kani)'] }

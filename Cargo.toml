@@ -7,19 +7,33 @@ repository = "https://github.com/darioAnongba/libp521-rs"
 description = "Experimental packed P-521 Schnorr, HD keys and MuSig2 for Bitcoin research"
 publish = false
 
+[features]
+default = ["asm"]
+asm = ["fastp/asm"]
+fixed-x18 = ["fastp/fixed-x18"]
+
 [dependencies]
-p521 = { version = "0.14.1", default-features = false, features = ["arithmetic", "precomputed-tables", "std"] }
-primeorder = { version = "0.14", default-features = false }
-sha3 = { version = "0.11", features = ["zeroize"] }
-zeroize = "1.8"
+fastp = { path = "vendor/fastp", default-features = false }
+tiny-keccak = { version = "2.0.2", features = ["shake"] }
 getrandom = "0.4"
 
+[profile.dev.package.fastp]
+opt-level = 3
+overflow-checks = false
+
 [dev-dependencies]
+p521-reference = { path = "interop/rustcrypto" }
+p521 = { version = "0.14.1", default-features = false, features = ["arithmetic", "precomputed-tables", "std"] }
+primeorder = { version = "0.14", default-features = false }
 bitcoin = "0.32.103"
 primefield = { version = "0.14", default-features = false }
 criterion = "0.8"
 hex = "0.4"
 serde_json = "1"
+
+[[bench]]
+name = "backends"
+harness = false
 
 [[bench]]
 name = "protocols"

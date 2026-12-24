@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 
+REFERENCE = Path("interop/rustcrypto")
+
 DIGESTS = {
     "mul": "f83f2b945e9ff140e3c786c047819fe1655a152e07eb7d67e62db2c868717aaa",
     "reduction": "807ddd99ec6d5e5507f2ff243e32d6379eb974f13e8e2c63cd26a6e3113255e4",
@@ -15,7 +17,7 @@ DIGESTS = {
 
 
 def backend():
-    data = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"])
+    data = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"], cwd=REFERENCE)
     package, = (p for p in json.loads(data)["packages"] if p["name"] == "crypto-bigint")
     root = Path(package["manifest_path"]).parent
     sources = {}
@@ -80,7 +82,7 @@ def package(tmp, root, extra=""):
     # Cargo only sees the local override in this disposable package.
     shutil.copytree(root, tmp / "backend")
     modules = tmp / "backend/src/modular"
-    manifest = Path("Cargo.toml").read_text()
+    manifest = (REFERENCE / "Cargo.toml").read_text()
     manifest += """
 [patch.crates-io]
 crypto-bigint = { path = "backend" }
@@ -89,11 +91,10 @@ crypto-bigint = { path = "backend" }
     (tmp / "Cargo.toml").write_text(manifest)
     # A path dependency has no registry source or checksum. Preserve the
     # exact version and dependency graph in both temporary packages.
-    lock = Path("Cargo.lock").read_text()
+    lock = (REFERENCE / "Cargo.lock").read_text()
     start = lock.index('source = ', lock.index('name = "crypto-bigint"'))
     end = lock.index("dependencies = ", start)
     (tmp / "Cargo.lock").write_text(lock[:start] + lock[end:])
-    shutil.copytree("benches", tmp / "benches")
     return modules
 
 
@@ -175,7 +176,7 @@ path = "trace.rs"
                "u32, i64, Matrix, [(bool, Uint<LIMBS>); 4]", "steps -= batch;",
                "observe(batch, delta, t, [f,g,d,e].map(|v| (v.sign.to_bool(), v.magnitude)));")
 
-    shutil.copytree("src", tmp / "src")
+    shutil.copytree(REFERENCE / "src", tmp / "src")
     for name in ("README.md", "verify/trace.rs"):
         shutil.copy(name, tmp)
 

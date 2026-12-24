@@ -35,8 +35,8 @@ def change(path, old, new):
 
 args = 'program, self.c.memory_for_base(&mut w.p), tables, (&d.0, &[]), point.as_flattened_mut()'
 change('upstream/rust/src/curve.rs', f'self.run({args})?;', f'check(ct_probe::public(self.call({args})))?;')
-valid = '(any != 0) & (borrow == -1)'
-change('src/transcript.rs', valid, f'ct_probe::public({valid})')
+valid = '(any != 0) & canonical(x)'
+change('src/scalar_bytes.rs', valid, f'ct_probe::public({valid})')
 change('src/signing.rs', '    x\n}', '    ct_probe::public(x)\n}')
 # All private response and point comparisons share the same predicate.
 change('src/signing.rs', 'pub(super) fn response_matches(', """

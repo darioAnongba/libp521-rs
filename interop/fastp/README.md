@@ -6,7 +6,7 @@ It uses Anthropic's [fastp](https://github.com/anthropics/crypto-notes/tree/a9d5
 for joint decompression and `Extra::check_claim`, and `tiny-keccak` for the
 framed `libp521/v4` SHAKE256 challenge. The other dependencies are `crunchy`
 and `rand_core` for the RNG traits. The adapter requires no allocator
-or RustCrypto dependencies. The original wallet still uses RustCrypto.
+or RustCrypto dependencies. The std wallet uses the same pinned curve code.
 Use only synthetic data. This experiment is unaudited.
 
 ## Standalone use
@@ -170,7 +170,7 @@ python3 -B /path/to/bips/bip-p521-schnorr/differential.py target/release/example
 ```
 
 The default feature enables upstream assembly. Kani runs with the portable
-backend. Twenty harnesses cover packed keys, the signed byte operation,
+backend. Twenty-one harnesses cover packed keys, the signed byte operation,
 both whole subtractions, canonical reduction, public HD metadata and
 serialization, strict private scalar and origin checks, the masked final
 subtraction, auxiliary XOR and transcript framing for HD and 32-byte
@@ -289,8 +289,8 @@ paths against these commits.
 | [bitcoin-hashstone/bitcoin](https://github.com/bitcoin-hashstone/bitcoin/pull/7) | `50004e9dcfe7e6350e0bea4981dc7e67b986c1a2` |
 | [bitcoin-hashstone/bips](https://github.com/bitcoin-hashstone/bips/pull/4) | `621d3bb8e3ccf8643a1313177a997361cb538d52` |
 
-Run from the libp521-rs root. The benchmark executable uses the original
-RustCrypto-based wallet for the baseline and synthetic P-521 signatures.
+Run from the libp521-rs root. The benchmark executable uses the frozen
+[RustCrypto wallet](../rustcrypto) for the baseline and synthetic P-521 signatures.
 It also links both C libraries. These are confined to the comparison.
 
 ```sh

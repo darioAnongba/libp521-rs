@@ -14,12 +14,24 @@ jobs:
       - run: cargo +stable fmt --check
       - run: rustfmt +stable --edition=2024 --check tests/support/*.rs
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - name: Check the Linux consumer dependency tree
+        run: |
+          cargo +stable tree --locked --edges normal,build --prefix none | awk '{print $1}' | sort -u > actual
+          printf '%s\n' cfg-if crunchy fastp getrandom libc p521-bitcoin tiny-keccak | diff -u - actual
       - name: Run release tests including 49 SHRINCSnet transaction vectors
         run: cargo +stable test --locked --release
+      - run: cargo +stable test --locked --release --no-default-features
+      - run: cargo +stable test --locked --release --manifest-path interop/rustcrypto/Cargo.toml
       - run: cargo +stable doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo +stable bench --locked --bench protocols --bench verification -- --test
+
+      - name: Compare default wallet with RustCrypto
+        run: |
+          lscpu
+          rustc +stable --version
+          cargo +stable bench --locked --bench backends
 
   regtest:
     name: SHRINCSnet regtest
@@ -191,7 +203,7 @@ jobs:
       - name: Compare the v4 wallets and check Schnorr against the draft and C libraries
         run: |
           rustfmt --edition=2024 --check interop/fastp/bench/main.rs
-          rustfmt --edition=2024 --check interop/fastp/{public_tweak,private_scalar}.rs
+          rustfmt --edition=2024 --check interop/fastp/{public_tweak,private_scalar}.rs interop/fastp/src/scalar_bytes.rs
           if [ "${{ github.event_name }}" = pull_request ]; then
             lscpu
             python3 scripts/compare-fastp.py notes core bips --report

@@ -5,8 +5,7 @@ use super::{
     Error, PublicKey, Result, Scalar, Signature, SigningKey, Verifier, challenge, checked, draw,
     encode_expanded, parse_expanded, parse_signature,
 };
-use p521::elliptic_curve::subtle::ConstantTimeEq;
-use zeroize::Zeroizing;
+use crate::{SecretBytes, backend};
 
 /// A nonzero scalar intended to be revealed by completion.
 pub struct AdaptorSecret(SigningKey);
@@ -23,7 +22,7 @@ impl AdaptorSecret {
     }
 
     /// Export the secret, including after extraction.
-    pub fn to_bytes(&self) -> Zeroizing<[u8; 66]> {
+    pub fn to_bytes(&self) -> SecretBytes<66> {
         self.0.to_bytes()
     }
 }
@@ -41,22 +40,23 @@ impl SigningKey {
     pub fn pre_sign(&self, msg: &[u8], adaptor: PublicKey, aux: &[u8; 32]) -> Result<PreSignature> {
         let verifier = self.verifier();
         let key = verifier.key;
-        let k = Zeroizing::new(draw(
-            "schnorr/adaptor/nonce",
-            &[
-                &*self.masked_secret(aux),
-                &key.to_bytes(),
-                &adaptor.to_bytes(),
-                msg,
-            ],
-        ));
-        if super::accepted(k.ct_eq(&Scalar::ZERO)) {
-            return Err(Error::Scalar);
-        }
-        let r = PublicKey::finite(super::generator_mul(&k) + adaptor.point())?;
+        let k = SecretBytes::new(
+            draw(
+                "schnorr/adaptor/nonce",
+                &[
+                    &*self.masked_secret(aux),
+                    &key.to_bytes(),
+                    &adaptor.to_bytes(),
+                    msg,
+                ],
+            )
+            .to_bytes(),
+        );
+        let nonce = super::generator_mul(&k).map_err(|_| Error::Scalar)?;
+        let r = PublicKey::finite(backend::add(Some(nonce), adaptor.point())?)?;
         let pre = PreSignature {
             r,
-            z: *k + challenge(r, key, msg) * self.secret(),
+            z: Scalar::from_secret(&k) + challenge(r, key, msg) * self.secret(),
         };
         pre.verify_with(verifier, msg, adaptor)?;
         Ok(pre)
@@ -84,10 +84,9 @@ impl PreSignature {
         if self.r == adaptor {
             return Err(Error::Verification);
         }
-        super::equation(
-            super::generator_mul(&self.z),
-            self.r.point() - adaptor.point() + verifier.challenge_point(self.r, msg),
-        )
+        let base = backend::add(Some(self.r.point()), adaptor.negated()?.point())?
+            .ok_or(Error::Verification)?;
+        super::equation(self.z, verifier.rhs(base, self.r, msg)?)
     }
 
     /// Check the secret against the intended point and verify both equations.
@@ -99,7 +98,7 @@ impl PreSignature {
         adaptor: PublicKey,
         secret: &AdaptorSecret,
     ) -> Result<Signature> {
-        super::equation(super::generator_mul(&secret.0.secret()), adaptor.point())?;
+        super::equation(secret.0.secret(), Some(adaptor.point()))?;
         self.verify(key, msg, adaptor)?;
         checked(&Verifier::new(key), msg, self.r, self.z + secret.0.secret())
     }
@@ -119,7 +118,7 @@ impl PreSignature {
         self.verify(key, msg, adaptor)?;
         key.verify(msg, signature)?;
         let secret = AdaptorSecret(SigningKey::from_scalar(s - self.z)?);
-        super::equation(super::generator_mul(&secret.0.secret()), adaptor.point())?;
+        super::equation(secret.0.secret(), Some(adaptor.point()))?;
         Ok(secret)
     }
 }
@@ -128,7 +127,7 @@ impl PreSignature {
 fn reject_zero_nonce_even_when_equation_holds() {
     let key = SigningKey::from_bytes(&[1; 66]).unwrap();
     let p = key.public_key();
-    let r = PublicKey::finite(super::Point::GENERATOR).unwrap();
+    let r = SigningKey::from_scalar(Scalar::ONE).unwrap().public_key();
     let pre = PreSignature {
         r,
         z: challenge(r, p, b"") * key.secret(),

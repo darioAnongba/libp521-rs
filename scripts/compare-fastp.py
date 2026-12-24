@@ -33,6 +33,25 @@ def check(repo, expected, *paths):
         raise SystemExit(f"{repo}: untracked inputs: {extra}")
 
 
+def check_vendor(small):
+    # Compare the complete file sets, including the joined AArch64 source.
+    vendor = ROOT / "vendor/fastp"
+
+    def inputs(root):
+        return {p.relative_to(root) for d in ("rust/src", "asm")
+                for p in (root / d).rglob("*") if p.is_file()} | {Path("LICENSE-MIT")}
+
+    if inputs(small) != inputs(vendor):
+        raise SystemExit("vendored fastp file list differs from the pinned notes")
+    for name in inputs(small):
+        data = (small / name).read_bytes()
+        if name == Path("rust/src/public.rs"):
+            for bridge in ("public_tweak.rs", "private_scalar.rs"):
+                data += f'\ninclude!("../../../../interop/fastp/{bridge}");\n'.encode()
+        if data != (vendor / name).read_bytes():
+            raise SystemExit(f"vendored fastp differs from the pinned notes in {name}")
+
+
 def prepare(notes, temp):
     # Export only the pinned sources. Local generated assembly must not leak in.
     code = "notes/000002-fast-p521-p384/code"
@@ -55,7 +74,8 @@ def prepare(notes, temp):
     small = temp / "small"
     run("sh", "../parts/join.sh", cwd=small)
     shutil.copy(notes / "LICENSE-MIT", small)
-    # Include local bridges only in this exported copy.
+    check_vendor(small)
+    # The independent export has to contain its own bridges.
     with (small / "rust/src/public.rs").open("a", encoding="utf8") as module:
         for name in ("public_tweak.rs", "private_scalar.rs"):
             (adapter / name).rename(small / "rust/src" / name)
@@ -81,7 +101,9 @@ def compare(args, temp):
     sys.path.insert(0, str(adapter / "checks"))
     from rustlibs import libraries
     deps = libraries(adapter, ("hashstone_fastp", "fastp", "tiny_keccak"))
-    deps.extend(libraries(ROOT, ("p521_bitcoin", "getrandom")))
+    # Use the independent reference even after the main wallet switches.
+    baseline = libraries(ROOT / "interop/rustcrypto", ("p521_reference", "getrandom"))
+    deps.extend(arg.replace("p521_reference=", "p521_bitcoin=") for arg in baseline)
 
     # Use Core's own BIP340 implementation and the Hashstone C verifier.
     secp = args.core / "src/secp256k1"

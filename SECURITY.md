@@ -50,39 +50,43 @@ intermediate points and compiler temporaries can retain data. The portable
 build and the emulator checks imply no timing guarantees on embedded CPUs.
 The new bridge uses pinned backend internals outside the upstream proofs.
 
-## Secret-dependent control flow in the RustCrypto wallet
+## Secret-dependent control flow
 
-Signing, private derivation and adaptor completion use the regular RustCrypto
-group operations. Only public batch verification opts into variable-time
-multiscalar multiplication. Treat message lengths, derivation indices,
-roster membership and order, public keys and commitments as public.
-Secret parsing combines range and nonzero checks before its validity exit.
-Zero nonces, infinity and failed self-checks are observable errors.
-Fixed-base multiplication uses RustCrypto's precomputed generator tables.
-The table scan selects entries conditionally. Its [Lean model](lean/Generator.lean)
-assumes constant-time selection and correct table initialization.
+The [wallet backend](src/backend.rs) uses the [vendored fastp pin](vendor/fastp/README.md)
+on drafts 4, 5 and 6. Use optimized release builds. Debug builds and overflow
+checks can expose secret-dependent behavior. An embedding workspace controls
+its own Cargo profiles. See the [upstream build notes](vendor/fastp/rust/src/lib.rs)
+for optimization, fat LTO and reserved AArch64 register constraints.
+Enable `fixed-x18` when the build reserves x18 explicitly.
 
-Each signing key caches only its normalized public key and, on request,
-a table of public multiples. The optional table is owned by one verifier.
-No global cache grows with the set of untrusted keys. Preparing an aggregate
-key accelerates only the final signature check. A tweak replaces the verifier.
-Every partial response is still verified before release and combination.
+Initialization retains about 384 KiB of curve tables for the life of the
+process. Each thread has its own fastp scratch space. Each prepared verifier
+caches 740 public words for one key. A roster tweak replaces that verifier.
+No global cache grows with the number of keys.
 
-[Challenge multiplication](src/verifier.rs) uses RustCrypto's signed radix-16
-recoding and scans all eight multiples in each selected row. The draft and
-explicit preparation choose the schedule. The 65-digit path covers only
-the 256-bit challenges of drafts 5 and 6, including their carry. Responses,
-binding factors and weighted challenges retain full-width multiplication.
-The [Lean model](lean/Verifier.lean) proves the scalar identity and logical
-read order under the same assumptions as the generator model.
+Fixed-base multiplication handles secret keys, nonces, watch-only HD offsets
+and unreleased responses. A watch-only offset point is the difference between
+two public keys. Its zero case is observable. Public point additions and
+products with public coefficients may take variable time. Messages, lengths,
+challenges, public points, roster order, indices, tweaks, commitments, final
+validity bits and errors are observable. Self-checks keep responses private
+through the equation comparison. The randomized batch API accepts public
+inputs only.
+
+Selected key and nonce buffers use fastp's `Secret` wrapper. Arithmetic
+copies, thread-local storage, tiny-keccak SHAKE state, compiler temporaries
+and caller buffers can retain sensitive bytes. The new bridge and prepared
+table layout depend on pinned internals. Upstream proofs do not cover them.
 
 Run `scripts/check-ct.sh` on Linux with Valgrind, its headers and a C compiler.
-The test-only driver first requires Memcheck to catch both an intentional
+CI runs the portable wallet (`--no-default-features`) on x86-64 and ARM64
+in release mode with and without ThinLTO. This check does not exercise the
+default assembly. The test-only driver first requires Memcheck to catch both an intentional
 secret-dependent branch and a secret-indexed memory read.
 It marks synthetic secret key bytes, seeds, auxiliary data, adaptor secrets
 and fresh nonce entropy undefined, and exercises optimized signing, HD,
 adaptor and MuSig2 code for all three drafts. The instrumented build
-marks normalized public keys, public commitments and final predicate
+marks public keys, commitments, challenge coefficients and final predicate
 bits defined. It keeps responses marked through self-verification. No suppressions are installed.
 
 The driver inspects Memcheck's shadow bits to confirm that private scalar
@@ -97,8 +101,8 @@ It also exercises self-verification's parser and equation with a marked
 response of zero, the group order minus one and the group order. Only
 the last input must fail scalar parsing. The first two fail the equation
 for the selected synthetic signature. Both the direct and prepared verifiers
-check these boundaries. The driver also marks message bytes to exercise
-challenge selection on both paths and keeps responses marked during prepared
+check these boundaries. The driver marks message bytes through hashing,
+releases the public challenge and keeps responses marked during prepared
 Schnorr, adaptor and aggregate self-checks.
 
 For private HD envelopes the driver marks the 64-byte chain code and
@@ -110,6 +114,11 @@ The driver also exercises wrong-kind and zero-scalar rejection.
 
 These checks measure whether the test tracks the inputs. They do not
 establish how much entropy an output contains.
+
+### RustCrypto reference controls
+
+The rest of the driver exercises arithmetic from the development-only
+reference. These controls give no coverage of fastp arithmetic.
 
 The [scalar proofs](lean/README.md#rust-implementation-checks) use portable
 conditional moves for some checks. The native driver exercises equality
@@ -150,8 +159,7 @@ For fixed-base multiplication, the driver marks a single byte and exercises
 all signed radix-16 digits near each end of the scalar, a carry chain into
 the top byte, zero and bit 520. The result must retain marks through the
 equality check against an independently computed variable-base product.
-Only that final comparison bit is released. CI runs the driver on Linux
-x86-64 and ARM64 with default release settings and with ThinLTO.
+Only that final comparison bit is released.
 
 This tests data-dependent branches and addresses in executed paths for the
 tested compilers and targets. It cannot certify constant-time behavior, rule out

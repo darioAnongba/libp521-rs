@@ -1,0 +1,20 @@
+[package]
+name = "fastp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+[features]
+default = ["asm"]
+asm = []
+fixed-x18 = []
+
+[lib]
+path = "rust/src/lib.rs"
+test = false
+doctest = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(cosim)", "cfg(kani)", "cfg(fastp_method)"] }
