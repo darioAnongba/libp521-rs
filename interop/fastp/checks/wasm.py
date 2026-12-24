@@ -1,4 +1,4 @@
-"""Link and execute the exported verifier without a standard library or host imports."""
+"""Link and execute the exported wallet without a standard library or host imports."""
 import csv
 import os
 from pathlib import Path
@@ -35,6 +35,10 @@ def fixtures(bips, dest):
             name, data = line.split()
             if name.endswith(".public"):
                 print(array(data) + ",", file=f)
+        print("]; const SIGNERS: [(&[u8; 66], &[u8; 32]); 5] = [", file=f)
+        for row in rows:
+            if row["secret key"]:
+                print("(%s, %s)," % (array(row["secret key"]), array(row["aux_rand"])), file=f)
         print("];", file=f)
 
 
@@ -53,7 +57,7 @@ def check(bips, temp):
         const mod = new WebAssembly.Module(require('node:fs').readFileSync(process.argv[1]));
         assert.deepEqual(WebAssembly.Module.imports(mod), []);
         assert.equal(new WebAssembly.Instance(mod).exports.check(), 23);
-        console.log('no_std WebAssembly passed with zero host imports, 23 draft vectors and the public HD path');
+        console.log('no_std WebAssembly passed with zero host imports, 23 draft vectors, signing and private/public HD');
     """, wasm], check=True)
 
 

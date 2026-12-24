@@ -1,11 +1,11 @@
-# Hashstone public verification with fastp
+# Hashstone Schnorr signatures and HD wallets with fastp
 
-This experimental `no_std` library verifies public inputs for the
+This experimental `no_std` library signs and verifies messages for the
 [P-521 Schnorr draft](https://github.com/bitcoin-hashstone/bips/blob/621d3bb8e3ccf8643a1313177a997361cb538d52/bip-p521-schnorr.md#verification).
 It uses Anthropic's [fastp](https://github.com/anthropics/crypto-notes/tree/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000002-fast-p521-p384/code/small/rust)
 for joint decompression and `Extra::check_claim`, and `tiny-keccak` for the
 framed `libp521/v4` SHAKE256 challenge. Its only other dependency is
-`crunchy`. The verifier requires no allocator or RustCrypto dependencies.
+`crunchy`. The adapter requires no allocator or RustCrypto dependencies.
 The original wallet and its signing, HD and MuSig2 implementations are unchanged.
 Use only synthetic data. This experiment is unaudited.
 
@@ -27,7 +27,7 @@ cargo build --locked --release --lib
 
 See `tests/bip.rs` for the initialization sequence. Allocate the curve and
 extension storage once and pass a separate mutable `Work` for each concurrent
-verification. On the pinned revision, the two reusable tables need 49,087
+operation. On the pinned revision, the two reusable tables need 49,087
 u64 words (about 384 KiB) plus the workspace. Devices with constrained
 memory should budget for these buffers and stack space separately.
 
@@ -39,7 +39,33 @@ the point encodings and passes the response unchanged for strict checking.
 
 For repeated keys, `PublicKey::parse` checks the packed bytes once.
 `PublicKey::verify` reuses the decoded point and hashes the original bytes,
-including parity. No API accepts signing keys.
+including parity.
+
+## Signing and private derivation
+
+`SigningKey::from_bytes` requires a canonical, nonzero 66-byte scalar.
+Supply the curve extension, workspace, original message and 32 fresh
+auxiliary bytes to `sign`. The v4 mask covers all 66 key bytes. The
+signer uses the secret fixed-base path for the key, nonce and response.
+It recomputes the challenge from the two packed encodings and checks
+`sG = R + eP` before returning 132 bytes. Only the public side uses a
+variable-time point sum. An infinite sum requires a zero response.
+The signer returns `None` on zero nonce or failed self-check.
+
+`PrivateNode::master` takes 32 to 64 seed bytes. `child` uses the exact
+u32 index, including the hardened bit. Depth overflow and zero keys
+fail without retry. `to_public` preserves the chain and origin in the
+watch-only format. `to_private` returns a plaintext `Secret<146>` for
+`from_private`. Keep this envelope private. A public parent plus a
+non-hardened child secret exposes the parent secret.
+
+The export also includes a local bridge from `private_scalar.rs`.
+It calls fastp's secret multiplication, scalar addition and Montgomery
+product, and builds the public half of the self-check from the pinned
+point operations. The backend's upstream proofs do not cover this bridge.
+Selected buffers are wiped on drop. Moves, caller buffers, intermediate
+points, compiler temporaries and SHAKE state can retain copies. No
+end-to-end timing or erasure guarantee is implied.
 
 ## Independent signatures
 
@@ -71,7 +97,7 @@ with `parent.derive_child(curve, work, index)`. The result is a complete
 Hardened indices, depth overflow and infinity return `None`. No index is
 silently skipped. A zero tweak keeps the point and updates the envelope.
 
-The export adds [one public operation](public_tweak.rs) to its private
+The export adds a public tweak operation from `public_tweak.rs` to its private
 copy of fastp. It uses the pinned backend's complete point sum and affine
 conversion. The checkout stays untouched. This bridge is variable time,
 uses internal APIs and has no upstream proof. Keep it on public data.
@@ -102,16 +128,19 @@ python3 -B /path/to/bips/bip-p521-schnorr/differential.py target/release/example
 ```
 
 The default feature enables upstream assembly. Kani runs with the portable
-backend. Nine harnesses cover packed keys, the signed byte operation,
+backend. Fourteen harnesses cover packed keys, the signed byte operation,
 both whole subtractions, canonical reduction, public HD metadata and
-serialization, and transcript framing for HD and 32-byte sighashes. Repeat the Python commands with seeds 2, 3 and 4 in place of 1.
+serialization, strict private scalar and origin checks, the masked final
+subtraction, auxiliary XOR and transcript framing for HD and 32-byte
+messages. Repeat the Python commands with seeds 2, 3 and 4 in place of 1.
 The unmodified driver gave zero mismatches across all four seeds with
 five keys per seed on both builds, 520 cases per build. The Rust example checks
 the single, cached and grouped APIs against each other for every input.
 
 With Node.js and Python 3 installed, link a standalone consumer and run it
 with zero host imports. It checks all 23 draft vectors individually and
-together, and verifies the two non-hardened steps of the public HD fixture.
+together, reproduces the five signing vectors, and checks private and
+public derivation against the four-node HD fixture.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -126,6 +155,13 @@ the scalar bound. The modeled SHAKE and the correspondence to the Rust
 code also remain assumptions. See the libp521-rs proof map in
 `lean/README.md` for details.
 
+On Linux, from libp521-rs, run `scripts/check-fastp-ct.sh /path/to/hashstone-fastp`
+with Valgrind, its headers and a C compiler. The test instruments a copy of
+the portable release build. It marks synthetic key, seed and auxiliary
+bytes undefined, checks two intentional violations and inspects shadow
+bits on private envelopes and responses. Public keys, commitments and
+final validity bits are marked defined. This checks specific executions.
+
 ## Constrained target
 
 The portable build also runs on an emulated Cortex-M4 with 512 KiB each
@@ -137,14 +173,20 @@ rustup target add thumbv7em-none-eabi
 python3 -B checks/cortex.py /path/to/bips
 ```
 
-With Rust 1.99.0 at `-O`, the emulator recorded 9,376,895 instruction
-hooks for Schnorr vector 0 including key parsing, and 9,230,566 for HD
-child 42 of the parsed public parent at `m/7'`. Initialization is outside
-both intervals. A changed message must fail and the full child must
-match the fixture. These counts include the checkpoint calls. They
-describe one input per operation and do not predict device latency.
+With Rust 1.99.0 at `-O`, the emulator recorded the following instruction
+hooks. The checks include draft vector 0 and the pinned HD fixture
+`m/7'/42`. Initialization is outside the intervals. Counts include the
+checkpoint calls and do not predict hardware latency.
 
-The stack touched 478,444 of 524,288 bytes, including initialization,
+| Operation | Instruction hooks |
+| --- | ---: |
+| Verify from bytes | 9,376,927 |
+| Derive public child 42 | 9,230,653 |
+| Sign with self-check | 15,438,308 |
+| Derive hardened private child | 2,030,622 |
+| Derive normal private child | 2,030,612 |
+
+The stack touched 491,456 of 524,288 bytes, including initialization,
 tables and working memory. The watermark scans RAM prefilled with
 `0xa5` and can miss writes of that value. This is a measurement of
 this build and path, not a worst-case bound. Firmware, interrupts and
@@ -209,11 +251,42 @@ python3 scripts/compare-fastp.py /path/to/crypto-notes /path/to/bitcoin /path/to
 
 Both commands test all three adapter paths on the 23 published Schnorr
 vectors and compare 32 public HD children and signatures to the v4 wallet.
+All five rows with secret material must reproduce the published signatures.
+`--test`, `--private` and `--report` also compare 224 complete private and
+public envelopes and associated signatures across 32 synthetic roots,
+including the largest hardened and normal indices.
 The wallet must reject an empty batch and match each result through
 its ordinary and singleton paths, including input parsing. All four
 verifiers must accept 64 synthetic cases and reject the same cases
 after a message change. The second command writes per-round nanoseconds
 per call to stdout and summary statistics to stderr.
+
+## Signing and private HD benchmarks
+
+Run the comparison with `--private` to reproduce these measurements.
+The baseline is the unchanged draft 4 RustCrypto wallet at `288c85a`.
+Both sides include signature self-verification. Cold signing imports
+the scalar, while the reuse case holds a previously used signer. Only
+the RustCrypto signer caches its public key. Each cold HD measurement
+imports the same private envelope and exports all 146 bytes of the final
+private node. Each level computes a parent fingerprint, including hardened
+steps. Seed expansion and reusable curve initialization are excluded.
+
+| Apple M4 Pro, per operation | RustCrypto | fastp | Paired speedup |
+| --- | ---: | ---: | ---: |
+| Sign, fresh key | 456.60 µs | 101.44 µs | 4.50× |
+| Sign, reused key | 359.74 µs | 103.87 µs | 3.47× |
+| Normal private child 42 | 76.32 µs | 10.17 µs | 7.53× |
+| Hardened private child 42' | 76.24 µs | 10.04 µs | 7.63× |
+| Private path `m/84'/0'/0'/0/42` | 380.53 µs | 53.11 µs | 7.20× |
+
+Three fresh processes ran 32 synthetic keys per operation per round,
+alternating which implementation ran first. After two warmups per
+process, the table reports medians over 48 rounds. Speedups are medians
+of within-round ratios. The signing workload uses 32-byte messages and
+32-byte auxiliary inputs. macOS 26.6.2 arm64, Rust 1.99.0 release builds,
+driver at `-C opt-level=3`, default assembly, CPU flags `0x1019c`.
+These wallet measurements do not change the verification cost above.
 
 ## Public HD derivation
 
@@ -222,7 +295,7 @@ siblings (indices 0 through 99) of a parsed public parent. Each call
 includes the fingerprint and serialization of all 146 bytes. The driver
 compares each envelope before timing, alternates order and drops two
 warmups before recording 16 rounds. Use `--report` for the single,
-grouped and public HD measurements on one build. Each measurement emits
+grouped, public HD and private wallet measurements on one build. Each measurement emits
 a separate CSV table. Timings are informational.
 
 ## Where the time goes

@@ -1,4 +1,4 @@
-// Bare-metal public inputs only. The emulator counts instructions between
+// Bare-metal synthetic inputs only. The emulator counts instructions between
 // calls to mark. No operating system, allocator or device peripherals.
 #![no_std]
 #![no_main]
@@ -54,6 +54,22 @@ pub extern "C" fn check() -> ! {
         b"changed",
         item.signature
     ));
+    let (d, aux) = black_box(SIGNERS[0]);
+    let key = hashstone_fastp::SigningKey::from_bytes(d).unwrap();
     mark(5);
+    let sig = key.sign(&verifier, &mut work, item.message, aux).unwrap();
+    mark(6);
+    assert!(sig == item.signature);
+    let seed: [u8; 64] = core::array::from_fn(|i| i as u8);
+    let master = hashstone_fastp::PrivateNode::master(&seed).unwrap();
+    mark(7);
+    let private = master
+        .child(&verifier, &mut work, black_box(0x8000_0007))
+        .unwrap();
+    mark(8);
+    let child = private.child(&verifier, &mut work, black_box(42)).unwrap();
+    mark(9);
+    assert!(child.to_public(&verifier, &mut work).as_ref() == Some(NODES[2]));
+    mark(10);
     panic!()
 }

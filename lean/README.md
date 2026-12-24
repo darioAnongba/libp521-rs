@@ -35,7 +35,7 @@ changing fixtures. Run `cargo test --locked --release` for the Rust side.
 | [Invariants](Invariants.lean) | Valid rows satisfy the weighted batch equation | Completeness for arbitrary weights. No soundness bound |
 | [Invariants](Invariants.lean) | Verified adaptor completion and recovery modulo the concrete order | Assumes the same commitment and challenge |
 
-## Experimental fastp verifier
+## Experimental fastp wallet
 
 [Fastp.lean](Fastp.lean) is built only with the v4 checkout. Its nine
 theorems cover the following parts of the verifier.
@@ -76,7 +76,19 @@ The backend must implement public addition including rejection of infinity.
 The model assumes the decoded parent is correct. `derived_envelope`
 substitutes the verified fingerprint into the draft record layout.
 
-The nine [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
+[FastpSigning.lean](FastpSigning.lean) models the private v4 operations.
+`root_exact`, `child_exact` and `path_exact` compare the key and chain code
+with the pinned private derivation functions, including zero rejection
+and the first failed index. Envelope depth is checked separately in Rust.
+`private_import` specializes the typed parser theorem. `nonce_exact` and
+`candidate_exact` connect the full 66-byte auxiliary mask, nonce reduction
+and signature bytes to the reference. `response_exact` proves the two
+Montgomery scale factors cancel under the inverse-scale law. `sign_exact`
+equates the checked model with `signChecked` under the equation contract.
+The backend must implement the modeled scalar operations, packed base
+multiplication and equation check, including the zero response case.
+
+The fourteen [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
 packed66 conversion, the signed digit operation and the 66-byte reducer.
 They check that the output is canonical and canonical inputs are unchanged.
 They also check the public envelope prefix, root origin, depth increment
@@ -89,11 +101,19 @@ coordinate. The transcript harnesses check the production framing loop
 against fixed byte offsets for the HD identifier, normal child and
 32-byte Schnorr message layouts, with symbolic input bytes.
 
+The private harnesses check the strict scalar predicate, private metadata
+and masked final subtraction for every 66-byte intermediate. The first
+subtraction is shared with the public reducer. The harness calls the same
+final pass with symbolic scratch space, excluding the wipe on drop.
+Further harnesses check the 64-byte master seed, hardened child, 32-byte
+auxiliary input and nonce framing for a 32-byte message, including all 66
+XOR bytes. They exercise the framing sink with the named inputs.
+
 The residue theorem is in Lean. The correspondence of the two models,
 the modulus constant, the callers' choice of tags and inputs, arbitrary
 message lengths in Rust, SHAKE256, point operations and `check_claim`
 remain assumptions of the combined argument. No compiler,
-assembly, timing, signing, batch or consensus claim follows.
+assembly, timing, end-to-end signing, batch or consensus proof follows.
 
 See the [adapter instructions](../interop/fastp/README.md) to reproduce
 the Kani and reference checks. Anthropic's [proof scope](https://github.com/anthropics/crypto-notes/blob/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000002-fast-p521-p384/SOUNDNESS.md#L173-L191)
