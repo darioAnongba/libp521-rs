@@ -11,6 +11,7 @@ rustc --edition=2024 --crate-name ct_probe --crate-type rlib -O scripts/ct/probe
 cp "$pkg"/Cargo.* "$tmp/"
 cp -R "$pkg/src" "$pkg/upstream" "$tmp/"
 cp scripts/ct/fastp.rs "$tmp/"
+cp "$pkg/checks/fixture.rs" "$tmp/"
 cat >> "$tmp/Cargo.toml" <<'EOF'
 
 [[bin]]
@@ -37,8 +38,12 @@ change('upstream/rust/src/curve.rs', f'self.run({args})?;', f'check(ct_probe::pu
 valid = '(any != 0) & (borrow == -1)'
 change('src/transcript.rs', valid, f'ct_probe::public({valid})')
 change('src/signing.rs', '    x\n}', '    ct_probe::public(x)\n}')
-check = 'response_matches(curve, work, rhs, s)'
-change('src/signing.rs', f'if !{check} {{', f'if !ct_probe::public({check}) {{')
+# All private response and point comparisons share the same predicate.
+change('src/signing.rs', 'pub(super) fn response_matches(', """
+pub(super) fn response_matches(c: &Extra<'_, 66>, w: &mut Work, p: Option<Point<66>>, s: &Secret<66>) -> bool {
+    ct_probe::public(compare_inner(c, w, p, s))
+}
+fn compare_inner(""")
 PY
 export CARGO_TARGET_DIR="$tmp/target" CARGO_PROFILE_RELEASE_DEBUG=1
 CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s' "--extern=ct_probe=$tmp/libct_probe.rlib" "-Ldependency=$tmp")

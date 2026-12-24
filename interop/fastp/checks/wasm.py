@@ -40,6 +40,11 @@ def fixtures(bips, dest):
             if row["secret key"]:
                 print("(%s, %s)," % (array(row["secret key"]), array(row["aux_rand"])), file=f)
         print("];", file=f)
+        for fixture, field, symbol in (("session", "combined", "COMBINED"),
+                                        ("adaptor", "even.signature", "ADAPTED")):
+            lines = (ROOT / f"tests/{fixture}.txt").read_text(encoding="ascii").splitlines()
+            data = dict(line.split() for line in lines)[field]
+            print(f"const {symbol}: &[u8; 132] = {array(data)};", file=f)
 
 
 def check(bips, temp):
@@ -57,7 +62,7 @@ def check(bips, temp):
         const mod = new WebAssembly.Module(require('node:fs').readFileSync(process.argv[1]));
         assert.deepEqual(WebAssembly.Module.imports(mod), []);
         assert.equal(new WebAssembly.Instance(mod).exports.check(), 23);
-        console.log('no_std WebAssembly passed with zero host imports, 23 draft vectors, signing and private/public HD');
+        console.log('no_std WebAssembly passed with zero host imports, 23 draft vectors, signing, HD, adaptor signatures and MuSig2');
     """, wasm], check=True)
 
 

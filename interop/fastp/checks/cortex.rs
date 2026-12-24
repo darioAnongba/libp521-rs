@@ -8,6 +8,9 @@ use hashstone_fastp::{CURVE_WORDS, Cpu, EXTRA_WORDS, Item, P521, PublicNode, Wor
 
 include!(env!("PUBLIC_CASES"));
 
+mod fixture;
+mod protocols;
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     mark(0);
@@ -71,5 +74,6 @@ pub extern "C" fn check() -> ! {
     mark(9);
     assert!(child.to_public(&verifier, &mut work).as_ref() == Some(NODES[2]));
     mark(10);
+    protocols::run(&verifier, &mut work, |tag| mark(tag));
     panic!()
 }

@@ -88,7 +88,19 @@ equates the checked model with `signChecked` under the equation contract.
 The backend must implement the modeled scalar operations, packed base
 multiplication and equation check, including the zero response case.
 
-The fourteen [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
+[FastpProtocols.lean](FastpProtocols.lean) adds eighteen theorems against
+the pinned v4 model. They cover roster aggregation, three nonce modes,
+round construction, the local response, one-shot signing, summing shares,
+applying the aggregate tweak once, checked combination, adaptor nonce
+derivation, pre-signing and completion. The last two theorems show that
+subtracting the pre-response modulo the order recovers the canonical
+adaptor secret. They concern the scalar arithmetic only. The model uses
+the reference point operations and assumes the backend implements the
+share, pre-signature and final signature checks. The retry theorem models
+a consumed handle. Rust move tests check the API separately. Neither
+establishes RNG freshness or rollback resistance.
+
+The twenty [Kani harnesses](../interop/fastp/src/proofs.rs) exercise the actual
 packed66 conversion, the signed digit operation and the 66-byte reducer.
 They check that the output is canonical and canonical inputs are unchanged.
 They also check the public envelope prefix, root origin, depth increment
@@ -108,6 +120,13 @@ final pass with symbolic scratch space, excluding the wipe on drop.
 Further harnesses check the 64-byte master seed, hardened child, 32-byte
 auxiliary input and nonce framing for a 32-byte message, including all 66
 XOR bytes. They exercise the framing sink with the named inputs.
+
+Six protocol harnesses check packed parity inversion and exact commitment
+equality, duplicate rejection for three keys and two nonce pairs, the
+local nonce slot for an arbitrary index in a two-member session, and
+framing for the adaptor nonce, two-member roster, weight, binding and
+all three nonce modes. Message fields are 32 bytes. These are fixed-size
+checks of the byte routines with symbolic inputs.
 
 The residue theorem is in Lean. The correspondence of the two models,
 the modulus constant, the callers' choice of tags and inputs, arbitrary
