@@ -168,3 +168,91 @@ fn sighash_transcript() {
     assert_eq!(&data[215..223], &32u64.to_be_bytes());
     assert_eq!(&data[223..], &msg);
 }
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn private_reduce() {
+    let raw: [u8; 66] = kani::any();
+    let mut x = raw;
+    // subtract_whole already covers the common first pass. Compare
+    // final passes for every intermediate value, even those above 2n.
+    transcript::finish_secret(&mut x, &mut kani::any());
+    let mut expected = raw;
+    if raw >= transcript::ORDER {
+        transcript::subtract(&mut expected, 1);
+    }
+    assert_eq!(x, expected);
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn private_scalar() {
+    let raw: [u8; 66] = kani::any();
+    assert_eq!(
+        transcript::valid_secret(&raw),
+        raw != [0; 66] && raw < transcript::ORDER
+    );
+}
+
+#[kani::proof]
+fn private_origin() {
+    let raw: [u8; 146] = kani::any();
+    let root_ok = raw[7] != 0 || (raw[8..12] == [0; 4] && raw[12..16] == [0; 4]);
+    let v4 = raw[..4] == *b"P521" && raw[4] == 4 && raw[5] == 1 && raw[6] == 0;
+    assert_eq!(super::signing::header(&raw), v4 && root_ok);
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn private_nonce() {
+    let aux: [u8; 32] = kani::any();
+    let key: [u8; 66] = kani::any();
+    let secret: [u8; 66] = kani::any();
+    let mask: [u8; 66] = kani::any();
+    let msg: [u8; 32] = kani::any();
+    let data = trace::<66, 101>(b"schnorr/aux", &[&aux]);
+    assert_eq!(&data[34..42], &11u64.to_be_bytes());
+    assert_eq!(&data[42..53], b"schnorr/aux");
+    assert_eq!(&data[53..61], &66u64.to_be_bytes());
+    assert_eq!(&data[61..69], &32u64.to_be_bytes());
+    assert_eq!(&data[69..], &aux);
+    let mut masked = mask;
+    transcript::mask(&mut masked, &secret);
+    let data = trace::<66, 251>(b"schnorr/nonce", &[&masked, &key, &msg]);
+    assert_eq!(&data[34..42], &13u64.to_be_bytes());
+    assert_eq!(&data[42..55], b"schnorr/nonce");
+    assert_eq!(&data[55..63], &66u64.to_be_bytes());
+    assert_eq!(&data[63..71], &66u64.to_be_bytes());
+    for i in 0..66 {
+        assert_eq!(data[71 + i], mask[i] ^ secret[i]);
+    }
+    assert_eq!(&data[137..145], &66u64.to_be_bytes());
+    assert_eq!(&data[145..211], &key);
+    assert_eq!(&data[211..219], &32u64.to_be_bytes());
+    assert_eq!(&data[219..], &msg);
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn private_hd() {
+    let seed: [u8; 64] = kani::any();
+    let chain: [u8; 64] = kani::any();
+    let secret: [u8; 66] = kani::any();
+    let index: u32 = kani::any();
+    let data = trace::<130, 131>(b"hd/master", &[&seed]);
+    assert_eq!(&data[34..42], &9u64.to_be_bytes());
+    assert_eq!(&data[42..51], b"hd/master");
+    assert_eq!(&data[51..59], &130u64.to_be_bytes());
+    assert_eq!(&data[59..67], &64u64.to_be_bytes());
+    assert_eq!(&data[67..], &seed);
+    let data = trace::<130, 219>(b"hd/hardened", &[&chain, &secret, &index.to_be_bytes()]);
+    assert_eq!(&data[34..42], &11u64.to_be_bytes());
+    assert_eq!(&data[42..53], b"hd/hardened");
+    assert_eq!(&data[53..61], &130u64.to_be_bytes());
+    assert_eq!(&data[61..69], &64u64.to_be_bytes());
+    assert_eq!(&data[69..133], &chain);
+    assert_eq!(&data[133..141], &66u64.to_be_bytes());
+    assert_eq!(&data[141..207], &secret);
+    assert_eq!(&data[207..215], &4u64.to_be_bytes());
+    assert_eq!(&data[215..], &index.to_be_bytes());
+}

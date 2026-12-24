@@ -11,7 +11,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     core::arch::wasm32::unreachable()
 }
 
-// Arrays of public bytes and expected verdicts from the two reference fixtures.
+// Arrays of synthetic bytes and expected verdicts from the two reference fixtures.
 include!(env!("PUBLIC_CASES"));
 
 #[unsafe(no_mangle)]
@@ -49,5 +49,16 @@ pub extern "C" fn check() -> u32 {
         nodes[2].derive_child(&verifier, &mut work, 17).as_ref(),
         Some(NODES[3])
     );
+    for ((d, aux), item) in SIGNERS.iter().copied().zip(CASES) {
+        let key = hashstone_fastp::SigningKey::from_bytes(d).unwrap();
+        let sig = key.sign(&verifier, &mut work, item.message, aux).unwrap();
+        assert!(sig == item.signature);
+    }
+    let seed: [u8; 64] = core::array::from_fn(|i| i as u8);
+    let mut node = hashstone_fastp::PrivateNode::master(&seed).unwrap();
+    for (index, expected) in [0x8000_0007, 42, 17].into_iter().zip(&NODES[1..]) {
+        node = node.child(&verifier, &mut work, index).unwrap();
+        assert!(node.to_public(&verifier, &mut work).as_ref() == Some(*expected));
+    }
     CASES.len() as u32
 }

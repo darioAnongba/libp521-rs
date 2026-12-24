@@ -66,18 +66,21 @@ def measure(path):
                 raise RuntimeError(f"unexpected marker {tag} (zero indicates a panic)")
             checkpoints.append(ticks)
             print(f"marker {tag} at {ticks:,} instruction hooks", flush=True)
-            if tag == 5:
+            if tag == 10:
                 cpu.emu_stop()
         ticks += 1
 
     uc.hook_add(UC_HOOK_CODE, step)
-    uc.emu_start(entry, 0, count=500_000_000)
-    if len(checkpoints) != 5:
+    uc.emu_start(entry, 0, count=1_500_000_000)
+    if len(checkpoints) != 10:
         raise RuntimeError("incomplete Cortex-M4 run")
     first = next(i for i, b in enumerate(uc.mem_read(RAM, CAP)) if b != 0xa5)
     print(f"Stack watermark {CAP-first:,} bytes in {CAP:,} bytes of RAM")
     print(f"One valid signature {checkpoints[1]-checkpoints[0]:,} instruction hooks")
     print(f"One public HD child {checkpoints[3]-checkpoints[2]:,} instruction hooks")
+    print(f"One signature with self-check {checkpoints[5]-checkpoints[4]:,} instruction hooks")
+    print(f"One hardened private child {checkpoints[7]-checkpoints[6]:,} instruction hooks")
+    print(f"One normal private child {checkpoints[8]-checkpoints[7]:,} instruction hooks")
 
 
 if __name__ == "__main__":
