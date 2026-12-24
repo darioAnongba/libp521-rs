@@ -77,8 +77,8 @@ def build(ref, tmp):
     subprocess.run(["cc", "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
                     "-I", src / "include", "-c", ROOT / "interop/c/wallet.c", "-o", obj],
                    check=True)
-    for name in ("src", "benches"):
-        shutil.copytree(ROOT / name, tmp / name)
+    for name in ("src", "benches", "vendor", "interop/fastp", "interop/rustcrypto"):
+        shutil.copytree(ROOT / name, tmp / name, ignore=shutil.ignore_patterns("target", "__pycache__"))
     for name in ("Cargo.lock", "README.md", "interop/c/bench.rs"):
         shutil.copy(ROOT / name, tmp)
     manifest = (ROOT / "Cargo.toml").read_text()

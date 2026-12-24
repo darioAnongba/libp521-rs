@@ -4,7 +4,7 @@ use super::{
     transcript::{expand, reduce},
     wire::{Envelope, Origin},
 };
-use zeroize::Zeroizing;
+use crate::{SecretBytes, backend};
 
 /// First hardened index.
 pub const HARDENED: u32 = 1 << 31;
@@ -19,7 +19,7 @@ pub struct Extended<K> {
 }
 
 fn split(tag: &str, parts: &[&[u8]]) -> (Scalar, [u8; 64]) {
-    let block = Zeroizing::new(expand::<130>(tag, parts));
+    let block = SecretBytes::new(expand::<130>(tag, parts));
     (
         reduce(block[..66].try_into().unwrap()),
         block[66..].try_into().unwrap(),
@@ -79,7 +79,7 @@ impl Extended<PublicKey> {
         }
         let (t, chain) = self.normal(index);
         Ok(Self {
-            key: PublicKey::finite(self.key.point() + super::generator_mul(&t))?,
+            key: PublicKey(backend::public_child(self.key.point(), t)?),
             chain,
         })
     }
@@ -173,8 +173,8 @@ impl Node<SigningKey> {
         Self::parse(bytes, false, SigningKey::from_bytes)
     }
     /// Export plaintext secret material. Protect it like a seed.
-    pub fn to_private(&self) -> Zeroizing<[u8; 146]> {
-        let mut out = Zeroizing::new([0; 146]);
+    pub fn to_private(&self) -> SecretBytes<146> {
+        let mut out = SecretBytes::new([0; 146]);
         self.write(&mut out, false, &self.inner.key.to_bytes());
         out
     }

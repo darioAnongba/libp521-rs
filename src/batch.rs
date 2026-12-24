@@ -1,9 +1,8 @@
 //! Randomized Schnorr batch verification for public inputs only.
 use super::{
-    Error, Point, PublicKey, Result, Scalar, Signature, challenge, parse_signature,
-    transcript::scalar,
+    Error, PublicKey, Result, Scalar, Signature, challenge, parse_signature, transcript::scalar,
 };
-use p521::elliptic_curve::ops::LinearCombination;
+use crate::backend;
 
 /// A verification equation with its exact message bytes.
 #[derive(Clone, Copy)]
@@ -17,7 +16,7 @@ pub struct Item<'a> {
 }
 
 /// Reject an empty batch and verify a singleton directly. Larger batches
-/// use fresh OS randomness and one variable-time multiscalar multiplication.
+/// use fresh OS randomness and a variable-time weighted sum of public points.
 /// Acceptance is probabilistic. Verify separately to locate a bad signature.
 pub fn verify(items: &[Item<'_>]) -> Result<()> {
     verify_with(items, |buf| getrandom::fill(buf).map_err(|_| Error::Random))
@@ -42,7 +41,11 @@ fn verify_with(
     }
 
     let mut sum = Scalar::ZERO;
-    let mut terms = Vec::with_capacity(2 * rows.len() + 1);
+    let mut rhs = None;
+    // Adjacent rows can share a public key product. Draw a full-width
+    // coefficient for every subsequent row, even with identical keys.
+    let mut pending = rows[0].1;
+    let mut factor = Scalar::ZERO;
     for (i, (r, key, s, e)) in rows.into_iter().enumerate() {
         let a = if i == 0 {
             Scalar::ONE
@@ -51,14 +54,20 @@ fn verify_with(
             fill(&mut bytes)?;
             coefficient(bytes)?
         };
+        if key != pending {
+            rhs = backend::linear(rhs, pending.point(), factor)?;
+            pending = key;
+            factor = Scalar::ZERO;
+        }
         sum += a * s;
-        terms.extend([(r.point(), a), (key.point(), a * e)]);
+        rhs = if i == 0 {
+            Some(r.point())
+        } else {
+            backend::linear(rhs, r.point(), a)?
+        };
+        factor += a * e;
     }
-    terms.push((Point::GENERATOR, -sum));
-    if Point::lincomb_vartime(terms.as_slice()) != Point::IDENTITY {
-        return Err(Error::Verification);
-    }
-    Ok(())
+    super::equation(sum, backend::linear(rhs, pending.point(), factor)?)
 }
 
 fn coefficient(mut bytes: [u8; 66]) -> Result<Scalar> {
@@ -136,6 +145,40 @@ mod tests {
         })
         .unwrap();
         assert_eq!(draws, 3);
+    }
+
+    #[test]
+    fn consecutive_keys_flush_and_cancel() {
+        let a = SigningKey::from_bytes(&[1; 66]).unwrap();
+        let b = SigningKey::from_scalar(Scalar::from(7)).unwrap();
+        let sa = a.sign(b"same", &[1; 32]).unwrap();
+        let sb = b.sign(b"other", &[2; 32]).unwrap();
+        let x = Item {
+            key: a.public_key(),
+            message: b"same",
+            signature: &sa,
+        };
+        let y = Item {
+            key: b.public_key(),
+            message: b"other",
+            signature: &sb,
+        };
+        // The first two identical rows cancel to the identity.
+        let weights = [-Scalar::ONE, Scalar::ONE, Scalar::from(3), Scalar::ONE];
+        let check = |items: &[Item<'_>]| {
+            let mut it = weights.into_iter();
+            verify_with(items, |out| {
+                *out = it.next().unwrap().to_bytes();
+                Ok(())
+            })
+        };
+        check(&[x, x]).unwrap();
+        check(&[x, x, y, y, x]).unwrap();
+        let bad = Item {
+            message: b"changed",
+            ..y
+        };
+        assert_eq!(check(&[x, x, y, bad, x]), Err(Error::Verification));
     }
 
     #[test]

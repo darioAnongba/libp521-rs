@@ -7,8 +7,7 @@ use super::{
     Error, Point, PublicKey, Result, Scalar, SigningKey, Verifier, challenge, checked,
     transcript::{draw, expand, scalar},
 };
-use p521::elliptic_curve::ops::LinearCombination;
-use zeroize::Zeroizing;
+use crate::{SecretBytes, backend};
 
 /// Ordered signer list with fixed weights.
 pub struct Roster {
@@ -30,7 +29,7 @@ pub struct Roster {
 /// ```
 pub struct Reservation<'a> {
     signer: &'a SigningKey,
-    secret: Zeroizing<[Scalar; 2]>,
+    secret: [SecretBytes<66>; 2],
     public: [u8; 132],
 }
 
@@ -47,8 +46,8 @@ pub struct Session<'a> {
     msg: [u8; 32],
 }
 
-fn entropy() -> Result<Zeroizing<[u8; 32]>> {
-    let mut fresh = Zeroizing::new([0; 32]);
+fn entropy() -> Result<SecretBytes<32>> {
+    let mut fresh = SecretBytes::new([0; 32]);
     getrandom::fill(&mut *fresh).map_err(|_| Error::Random)?;
     #[cfg(p521_ct)]
     ct_probe::secret(&mut *fresh);
@@ -70,10 +69,10 @@ impl<'a> Reservation<'a> {
     }
 
     fn derive(signer: &'a SigningKey, tags: [&str; 2], parts: &[&[u8]]) -> Result<Self> {
-        let secret = Zeroizing::new(tags.map(|tag| draw(tag, parts)));
+        let secret = tags.map(|tag| SecretBytes::new(draw(tag, parts).to_bytes()));
         let mut public = [0; 132];
         for (chunk, k) in public.as_chunks_mut::<66>().0.iter_mut().zip(secret.iter()) {
-            chunk.copy_from_slice(&PublicKey::finite(super::generator_mul(k))?.to_bytes());
+            chunk.copy_from_slice(&PublicKey(super::generator_mul(k)?).to_bytes());
         }
         Ok(Self {
             signer,
@@ -127,11 +126,11 @@ impl Roster {
         }
         let list = expand("musig/list", &[&encoded]);
         let mut members = Vec::with_capacity(keys.len());
-        let mut sum = Point::IDENTITY;
+        let mut sum = None;
         for (i, &key) in keys.iter().enumerate() {
             // The second weight is always one. Its position is public.
             if i == 1 {
-                sum += key.point();
+                sum = backend::add(sum, key.point())?;
                 members.push((key, Scalar::ONE));
                 continue;
             }
@@ -139,7 +138,7 @@ impl Roster {
             if a == Scalar::ZERO {
                 return Err(Error::Scalar);
             }
-            sum += key.point() * a;
+            sum = backend::linear(sum, key.point(), a)?;
             members.push((key, a));
         }
         Ok(Self {
@@ -168,9 +167,7 @@ impl Roster {
     pub fn with_tweaks(mut self, tweaks: &[[u8; 66]]) -> Result<Self> {
         for bytes in tweaks {
             let t = scalar(bytes)?;
-            self.verifier = Verifier::new(PublicKey::finite(
-                self.public_key().point() + super::generator_mul(&t),
-            )?);
+            self.verifier = Verifier::new(PublicKey(backend::tweak(self.public_key().point(), t)?));
             self.tweak += t;
         }
         Ok(self)
@@ -285,15 +282,15 @@ impl Round {
         }
         let mut seen = std::collections::HashSet::new();
         let mut pairs = Vec::with_capacity(encoded.len());
-        let (mut u, mut v) = (Point::IDENTITY, Point::IDENTITY);
+        let (mut u, mut v) = (None, None);
         for pair in encoded {
             if !seen.insert(pair) {
                 return Err(Error::Session);
             }
             let x = PublicKey::from_bytes(pair[..66].try_into().unwrap())?.point();
             let y = PublicKey::from_bytes(pair[66..].try_into().unwrap())?.point();
-            u += x;
-            v += y;
+            u = backend::add(u, x)?;
+            v = backend::add(v, y)?;
             pairs.push((x, y));
         }
         let b = draw(
@@ -305,7 +302,7 @@ impl Round {
                 msg,
             ],
         );
-        let r = PublicKey::finite(u + v * b)?;
+        let r = PublicKey::finite(backend::linear(u, v.ok_or(Error::Point)?, b)?)?;
         Ok(Self {
             pairs,
             b,
@@ -316,10 +313,11 @@ impl Round {
     fn verify(&self, roster: &Roster, i: usize, s: Scalar) -> Result<()> {
         let (u, v) = self.pairs[i];
         let (p, a) = roster.members[i];
-        // Share doublings across the two variable-base products. The
-        // unreleased local response stays on the fixed-base path.
-        let rhs = u + Point::lincomb(&[(v, self.b), (p.point(), self.e * a)]);
-        super::equation(super::generator_mul(&s), rhs)
+        // An individual bound nonce may be infinity. Keep that identity
+        // separate from a malformed input or a failed operation.
+        let nonce = backend::linear(Some(u), v, self.b)?;
+        let rhs = backend::linear(nonce, p.point(), self.e * a)?;
+        super::equation(s, rhs)
     }
 }
 impl Session<'_> {
@@ -348,11 +346,11 @@ impl Session<'_> {
             return Err(Error::Session);
         }
         let round = Round::new(roster, &self.msg, pairs)?;
-        let s = pair.secret[0]
-            + round.b * pair.secret[1]
+        let s = Scalar::from_secret(&pair.secret[0])
+            + round.b * Scalar::from_secret(&pair.secret[1])
             + round.e * roster.members[index].1 * pair.signer.secret();
         round.verify(roster, index, s)?;
-        Ok(s.to_bytes().into())
+        Ok(s.to_bytes())
     }
 }
 
@@ -395,7 +393,7 @@ fn check_session(first: u8, expected: &str) {
         // A prepared aggregate must never survive a change of key.
         roster.prepare_verifier();
         roster
-            .with_tweaks(&[7, 11].map(|n| Scalar::from(n as u64).to_bytes().into()))
+            .with_tweaks(&[7, 11].map(|n| Scalar::from(n as u64).to_bytes()))
             .unwrap()
     } else {
         roster
@@ -432,10 +430,13 @@ fn check_session(first: u8, expected: &str) {
 
 #[test]
 fn reject_intermediate_infinity() {
-    let keys =
-        [3, 5].map(|n| PublicKey::finite(Point::GENERATOR * Scalar::from(n as u64)).unwrap());
+    let keys = [3, 5].map(|n| {
+        SigningKey::from_scalar(Scalar::from(n as u64))
+            .unwrap()
+            .public_key()
+    });
     let roster = Roster::new(&keys).unwrap();
     let offset = -(roster.members[0].1 * Scalar::from(3u64) + Scalar::from(5u64));
-    let tweaks = [offset.to_bytes().into(), Scalar::ONE.to_bytes().into()];
+    let tweaks = [offset.to_bytes(), Scalar::ONE.to_bytes()];
     assert!(matches!(roster.with_tweaks(&tweaks), Err(Error::Point)));
 }

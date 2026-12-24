@@ -186,6 +186,13 @@ fn private_reduce() {
 
 #[kani::proof]
 #[kani::unwind(68)]
+fn canonical_response() {
+    let raw: [u8; 66] = kani::any();
+    assert_eq!(transcript::canonical(&raw), raw < transcript::ORDER);
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
 fn private_scalar() {
     let raw: [u8; 66] = kani::any();
     assert_eq!(

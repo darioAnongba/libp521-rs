@@ -1,4 +1,4 @@
-// Included inside fastp's curve::public in the exported copy only.
+// Included inside fastp's curve::public in the wallet and the standalone export.
 // All inputs are public. The pinned comb consumes half-scalars and
 // returns (X, 2Y, F², F³). Reuse its complete addition and affine output.
 impl Extra<'_, 66> {

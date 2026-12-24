@@ -1,7 +1,6 @@
 //! Separate the cost of building a table from using it. The generator
 //! table is warm throughout, including the first-use signing benchmark.
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use p521::{ProjectivePoint, Scalar, elliptic_curve::Group};
 use p521_bitcoin::{PublicKey, SigningKey, hd::Node};
 use std::hint::black_box;
 
@@ -10,17 +9,22 @@ fn components(c: &mut Criterion) {
     let key = &node.extended().key;
     let public = key.public_key();
     let bytes = public.to_bytes();
-    let s = Scalar::from_bytes(&(*key.to_bytes()).into()).unwrap();
-    let p = ProjectivePoint::mul_by_generator(&s);
-    let e = s * s;
+    let watch = node.neuter();
+    let private = key.to_bytes();
     c.bench_function("point/decode", |b| {
         b.iter(|| PublicKey::from_bytes(black_box(&bytes)).unwrap())
     });
-    c.bench_function("point/normalize", |b| b.iter(|| black_box(p).to_affine()));
-    c.bench_function("point/generator", |b| {
-        b.iter(|| ProjectivePoint::mul_by_generator(black_box(&s)))
+    c.bench_function("point/encode", |b| b.iter(|| black_box(public).to_bytes()));
+    c.bench_function("point/fresh-public-key", |b| {
+        b.iter(|| {
+            SigningKey::from_bytes(black_box(&private))
+                .unwrap()
+                .public_key()
+        })
     });
-    c.bench_function("point/variable", |b| b.iter(|| black_box(p) * black_box(e)));
+    c.bench_function("hd/watch-only-child", |b| {
+        b.iter(|| watch.child(black_box(42)).unwrap().to_public())
+    });
 
     // Fresh parent for each call. Do not time import or seed expansion.
     let fresh = || Node::<SigningKey>::master(&[42; 32]).unwrap();

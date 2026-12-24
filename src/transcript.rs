@@ -1,14 +1,10 @@
-use super::{Error, Result, VERSION};
-use p521::{FieldBytes, Scalar, elliptic_curve::ops::Reduce};
-use sha3::{
-    Shake256,
-    digest::{ExtendableOutput, Update, XofReader},
-};
-use zeroize::Zeroizing;
+use super::{Result, VERSION};
+use crate::{Scalar, SecretBytes};
+use tiny_keccak::{Hasher, Shake};
 
 pub(super) fn expand<const N: usize>(tag: &str, parts: &[&[u8]]) -> [u8; N] {
-    let mut h = Shake256::default();
-    let frame = |h: &mut Shake256, data: &[u8]| {
+    let mut h = Shake::v256();
+    let frame = |h: &mut Shake, data: &[u8]| {
         h.update(&(data.len() as u64).to_be_bytes());
         h.update(data);
     };
@@ -26,27 +22,16 @@ pub(super) fn expand<const N: usize>(tag: &str, parts: &[&[u8]]) -> [u8; N] {
         frame(&mut h, part);
     }
     let mut out = [0; N];
-    h.finalize_xof().read(&mut out);
+    h.finalize(&mut out);
     out
 }
 
 pub(crate) fn scalar(bytes: &[u8; 66]) -> Result<Scalar> {
-    let value = Scalar::from_bytes(&(*bytes).into());
-    if !super::accepted(value.is_some()) {
-        return Err(Error::Scalar);
-    }
-    Ok(value.unwrap_or(Scalar::ZERO))
+    Scalar::parse(bytes)
 }
 
-// RustCrypto's Reduce subtracts at most once. Split off the first
-// octet so both inputs are < n. Field multiplication handles the rest.
 fn wide(bytes: &[u8; 66]) -> Scalar {
-    let mut low = Zeroizing::new(*bytes);
-    low[0] = 0;
-    let mut radix = FieldBytes::default();
-    radix[0] = 1;
-    Scalar::from(u64::from(bytes[0])) * Scalar::reduce(&radix)
-        + Scalar::reduce(&FieldBytes::from(*low))
+    Scalar::reduce(*bytes)
 }
 
 // The nonce input is an opaque 66-byte string. Unlike a draft 6 scalar
@@ -63,10 +48,11 @@ pub(crate) fn mask_draw(bytes: &mut [u8; 66]) {
 
 pub(crate) fn reduce(bytes: &[u8; 66]) -> Scalar {
     if VERSION == 6 {
-        // Low 521 bits are below 2n. Exactly one subtraction suffices.
-        let mut masked = Zeroizing::new(*bytes);
+        // With the high bits masked the first multiple is zero. The
+        // shared reducer still computes the final conditional subtraction.
+        let mut masked = SecretBytes::new(*bytes);
         mask_draw(&mut masked);
-        Scalar::reduce(&FieldBytes::from(*masked))
+        Scalar::reduce(*masked)
     } else {
         wide(bytes)
     }
@@ -78,17 +64,17 @@ pub(super) fn challenge(parts: &[&[u8]]) -> Scalar {
         return draw(TAG, parts);
     }
     // Output size is framed. Truncating a 66-byte request would change e.
-    Scalar::reduce(&pad_challenge(expand::<32>(TAG, parts)))
+    Scalar::reduce(pad_challenge(expand::<32>(TAG, parts)))
 }
 
-pub(crate) fn pad_challenge(bytes: [u8; 32]) -> FieldBytes {
-    let mut padded = FieldBytes::default();
+pub(crate) fn pad_challenge(bytes: [u8; 32]) -> [u8; 66] {
+    let mut padded = [0; 66];
     padded[34..].copy_from_slice(&bytes);
     padded
 }
 
 pub(super) fn draw(tag: &str, parts: &[&[u8]]) -> Scalar {
-    reduce(&Zeroizing::new(expand(tag, parts)))
+    reduce(&SecretBytes::new(expand(tag, parts)))
 }
 
 #[test]

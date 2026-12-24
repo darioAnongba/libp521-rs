@@ -157,8 +157,8 @@ pub(super) fn run() {
         let sig = signer.sign(&msg, &aux).unwrap();
         check_signature(&sig);
         pk.verify(&msg, &sig).unwrap();
-        // Mark the message to exercise challenge selection independent
-        // of the marked response. Preparation uses only a released point.
+        // Mark the message through hashing. The challenge is public.
+        // Keep the response marked through the prepared self-check.
         let marked_msg = private(msg);
         pk.verify(&marked_msg, &sig).unwrap();
         let verifier = signer.prepare_verifier();

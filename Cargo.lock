@@ -413,6 +413,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastp"
+version = "0.1.0"
+
+[[package]]
 name = "ff"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -615,12 +619,24 @@ version = "0.1.0"
 dependencies = [
  "bitcoin",
  "criterion",
+ "fastp",
  "getrandom",
  "hex",
  "p521",
+ "p521-reference",
  "primefield",
  "primeorder",
  "serde_json",
+ "tiny-keccak",
+]
+
+[[package]]
+name = "p521-reference"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "p521",
+ "primeorder",
  "sha3",
  "zeroize",
 ]
@@ -953,6 +969,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tiny-keccak"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
+dependencies = [
+ "crunchy",
 ]
 
 [[package]]

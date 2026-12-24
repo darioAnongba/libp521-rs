@@ -23,11 +23,9 @@ pub mod v5;
 pub mod v6;
 mod wire;
 
-use p521::elliptic_curve::Group;
-use p521::{
-    ProjectivePoint as Point, Scalar,
-    elliptic_curve::subtle::{Choice, ConstantTimeEq},
-};
+mod backend;
+pub use backend::SecretBytes;
+use backend::{Point, Scalar, equation, generator_mul};
 pub use v4::{PublicKey, SigningKey, Verifier, adaptor, batch, hd, musig2};
 
 /// Failure to parse, derive, sign or verify.
@@ -59,49 +57,3 @@ impl core::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 type Result<T> = core::result::Result<T, Error>;
-
-// Only the final validity bit may affect control flow on secret paths.
-fn accepted(choice: Choice) -> bool {
-    #[cfg(p521_ct)]
-    let choice = ct_probe::public(choice);
-    bool::from(choice)
-}
-
-// Route fixed-base products, including secret nonces and unreleased
-// responses, through RustCrypto's full-scan generator table.
-fn generator_mul(s: &Scalar) -> Point {
-    Point::mul_by_generator(s)
-}
-
-fn equation(lhs: Point, rhs: Point) -> Result<()> {
-    if accepted(lhs.ct_eq(&rhs)) {
-        Ok(())
-    } else {
-        Err(Error::Verification)
-    }
-}
-
-#[test]
-fn generator_table_matches_variable_base() {
-    for row in include_str!("../tests/vectors/wire.txt").lines() {
-        let bytes = hex::decode(row.split_whitespace().next().unwrap()).unwrap();
-        let s = v4::protocol::transcript::reduce(&bytes.try_into().unwrap());
-        assert_eq!(generator_mul(&s), Point::GENERATOR * s);
-    }
-    // Large runs of carries, alternating signs and every individual bit.
-    for b in [0x07, 0x08, 0x78, 0x87, 0x88, 0xff] {
-        let s = v4::protocol::transcript::reduce(&[b; 66]);
-        assert_eq!(generator_mul(&s), Point::GENERATOR * s);
-    }
-    let mut s = Scalar::ONE;
-    let mut p = Point::GENERATOR;
-    for _ in 0..521 {
-        assert_eq!(generator_mul(&s), p);
-        s += s;
-        p = p.double();
-    }
-}
-
-#[cfg(all(kani, test))]
-#[path = "../verify/scalar.rs"]
-mod scalar_proofs;
