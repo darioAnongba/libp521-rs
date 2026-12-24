@@ -101,7 +101,9 @@ def compare(args, temp):
     sys.path.insert(0, str(adapter / "checks"))
     from rustlibs import libraries
     deps = libraries(adapter, ("hashstone_fastp", "fastp", "tiny_keccak"))
-    deps.extend(libraries(ROOT, ("p521_bitcoin", "getrandom")))
+    # Use the independent reference even after the main wallet switches.
+    baseline = libraries(ROOT / "interop/rustcrypto", ("p521_reference", "getrandom"))
+    deps.extend(arg.replace("p521_reference=", "p521_bitcoin=") for arg in baseline)
 
     # Use Core's own BIP340 implementation and the Hashstone C verifier.
     secp = args.core / "src/secp256k1"

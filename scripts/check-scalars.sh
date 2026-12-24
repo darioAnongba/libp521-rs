@@ -15,8 +15,8 @@ unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 # These first two passes stub only generator recoding's byte input
 # and the Montgomery conversions in the byte-order check.
 check_scalars() {
-    cargo kani -Z stubbing --tests --lib --default-unwind 12 --jobs 2 \
-        --output-format terse --harness "$1"
+    (cd interop/rustcrypto && cargo kani -Z stubbing --tests --lib --default-unwind 12 --jobs 2 \
+        --output-format terse --harness "$1")
 }
 echo "Checking native scalar arithmetic, SafeGCD steps and generator recoding"
 check_scalars scalar_proofs::
