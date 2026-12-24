@@ -5,6 +5,11 @@ the Rust fastp adapter and the C verifier in Hashstone PR #7 both took
 about 5.3 times as long as BIP340 on an M4 Pro. That timing includes public
 key parsing on every call.
 
+The [fastp signing and private HD comparison](interop/fastp/README.md#signing-and-private-hd-benchmarks)
+times fresh and reused signing keys separately. Both signers check the
+signature before release. The private path includes parent fingerprints
+and final envelope serialization.
+
 ## Go, C and Rust on draft 4
 
 Each table measures all three implementations on one machine. Entries are

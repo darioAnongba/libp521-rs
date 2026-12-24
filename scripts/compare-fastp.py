@@ -101,15 +101,16 @@ def compare(args, temp):
         *deps, *objects, "-C", f"link-arg={lib}", "-o", program, cwd=temp)
 
     with (args.bips / "bip-p521-schnorr/test-vectors.csv").open(encoding="utf8", newline="") as f:
-        data = "".join(",".join(row[field] for field in ("public key", "message", "signature", "verification result"))
+        fields = ("public key", "message", "signature", "verification result", "secret key", "aux_rand")
+        data = "".join(",".join(row[field] for field in fields)
                        + "\n" for row in csv.DictReader(f))
     if args.report:
-        for mode in ([], ["--stages"], ["--children"]):
+        for mode in ([], ["--stages"], ["--children"], ["--private"]):
             report = run(program, *mode, cwd=temp, input=data, stdout=subprocess.PIPE).stdout
             sys.stdout.write(report)
             summarize(report, mode)
         return
-    mode = ["--test"] if args.test else ["--stages"] if args.stages else ["--children"] if args.children else []
+    mode = [f"--{key}" for key in ("test", "stages", "children", "private") if getattr(args, key)]
     report = run(program, *mode, cwd=temp, input=data, stdout=subprocess.PIPE).stdout
     if args.test:
         return
@@ -123,6 +124,14 @@ def summarize(report, mode):
     def ratio(a, b):
         return statistics.median(float(row[a]) / float(row[b]) for row in rows)
 
+    if "--private" in mode:
+        for case in ("sign", "reuse", "normal", "hardened", "path"):
+            old, new = f"rust_{case}_ns", f"fastp_{case}_ns"
+            baseline = statistics.median(float(row[old]) for row in rows)
+            fast = statistics.median(float(row[new]) for row in rows)
+            print(f"{case}: RustCrypto {baseline:.1f} ns, fastp {fast:.1f} ns, "
+                  f"paired speedup {ratio(old, new):.3f}x", file=sys.stderr)
+        return
     if "--children" in mode:
         for name in ("rust_child_ns", "fastp_child_ns"):
             median = statistics.median(float(row[name]) for row in rows)
@@ -154,8 +163,9 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--stages", action="store_true", help="profile fastp verification stages")
     mode.add_argument("--children", action="store_true", help="derive 100 public HD siblings")
-    mode.add_argument("--report", action="store_true", help="run all three comparisons on one build")
-    mode.add_argument("--standalone", type=Path, help="export the no_std verifier into a new directory")
+    mode.add_argument("--private", action="store_true", help="measure signing and private HD derivation")
+    mode.add_argument("--report", action="store_true", help="run all comparisons on one build")
+    mode.add_argument("--standalone", type=Path, help="export the no_std wallet into a new directory")
     mode.add_argument("--test", action="store_true", help="only check correctness")
     args = parser.parse_args()
     if args.standalone:

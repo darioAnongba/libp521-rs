@@ -3,6 +3,7 @@ use hashstone_fastp::{CURVE_WORDS, Cpu, EXTRA_WORDS, P521, Work, verify};
 use p521_bitcoin::v4::{PublicKey, SigningKey, batch};
 use std::{hint::black_box, io::BufRead, time::Instant};
 
+mod private;
 mod stages;
 
 unsafe extern "C" {
@@ -175,6 +176,7 @@ fn main() {
     assert!(batch::verify(&[]).is_err());
     let mut published = Vec::new();
     let mut count = 0;
+    let mut signing = 0;
     for line in std::io::stdin().lock().lines() {
         let line = line.unwrap();
         let fields: Vec<_> = line.split(',').collect();
@@ -184,6 +186,18 @@ fn main() {
             "FALSE" => false,
             _ => panic!("missing verification result"),
         };
+        if !fields[4].is_empty() {
+            let key = hashstone_fastp::SigningKey::from_bytes(&decode(fields[4])).unwrap();
+            let aux = decode(fields[5]).try_into().unwrap();
+            assert_eq!(key.public_key(&verifier, &mut work).unwrap().as_slice(), pk);
+            assert_eq!(
+                key.sign(&verifier, &mut work, &message, &aux)
+                    .unwrap()
+                    .as_slice(),
+                sig
+            );
+            signing += 1;
+        }
         let ok = verify(&verifier, &mut work, &pk, &message, &sig);
         assert_eq!(ok, expected, "fastp vector {count}");
 
@@ -219,6 +233,7 @@ fn main() {
         count += 1;
     }
     assert_eq!(count, 23);
+    assert_eq!(signing, 5);
     let inputs: Vec<_> = published
         .iter()
         .map(|(public, message, signature, _)| hashstone_fastp::Item {
@@ -235,6 +250,13 @@ fn main() {
         &mut results
     ));
     assert!(results.iter().zip(&published).all(|(ok, row)| *ok == row.3));
+    let test_only = std::env::args().any(|a| a == "--test");
+    if test_only || std::env::args().any(|a| a == "--private") {
+        private::run(&verifier, &mut work, test_only);
+        if !test_only {
+            return;
+        }
+    }
     let mut fast = |c: &Case| verify(&verifier, &mut work, &c.pk, &c.msg, &c.sig);
     let mut cases: Vec<_> = (0..64).map(Case::generate).collect();
     for c in &mut cases {
@@ -247,7 +269,6 @@ fn main() {
     if std::env::args().any(|a| a == "--children") {
         return children(&verifier, &mut work);
     }
-    let test_only = std::env::args().any(|a| a == "--test");
     if test_only || std::env::args().any(|a| a == "--stages") {
         return stages::run(&verifier, &mut work, &mut cases, test_only);
     }
