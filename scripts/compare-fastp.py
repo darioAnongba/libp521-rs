@@ -46,6 +46,8 @@ def prepare(notes, temp):
     (adapter / "tests/hd-public.txt").write_text("\n".join(public) + "\n", encoding="ascii")
     private = [line for line in hd if line.split()[0].endswith(".private")]
     (adapter / "tests/hd-private.txt").write_text("\n".join(private) + "\n", encoding="ascii")
+    for name in ("adaptor", "session", "preprocess", "tweaked"):
+        shutil.copy(ROOT / f"tests/vectors/{name}.txt", adapter / "tests")
     archive = temp / "fastp.tar"
     run("git", "archive", "-o", archive, f"{NOTES}:{code}", "small/Cargo.toml",
         "small/README.md", "small/rust", "small/asm", "parts", cwd=notes)
@@ -79,7 +81,7 @@ def compare(args, temp):
     sys.path.insert(0, str(adapter / "checks"))
     from rustlibs import libraries
     deps = libraries(adapter, ("hashstone_fastp", "fastp", "tiny_keccak"))
-    deps.extend(libraries(ROOT, ("p521_bitcoin",)))
+    deps.extend(libraries(ROOT, ("p521_bitcoin", "getrandom")))
 
     # Use Core's own BIP340 implementation and the Hashstone C verifier.
     secp = args.core / "src/secp256k1"
@@ -105,12 +107,12 @@ def compare(args, temp):
         data = "".join(",".join(row[field] for field in fields)
                        + "\n" for row in csv.DictReader(f))
     if args.report:
-        for mode in ([], ["--stages"], ["--children"], ["--private"]):
+        for mode in ([], ["--stages"], ["--children"], ["--private"], ["--protocols"]):
             report = run(program, *mode, cwd=temp, input=data, stdout=subprocess.PIPE).stdout
             sys.stdout.write(report)
             summarize(report, mode)
         return
-    mode = [f"--{key}" for key in ("test", "stages", "children", "private") if getattr(args, key)]
+    mode = [f"--{key}" for key in ("test", "stages", "children", "private", "protocols") if getattr(args, key)]
     report = run(program, *mode, cwd=temp, input=data, stdout=subprocess.PIPE).stdout
     if args.test:
         return
@@ -124,8 +126,10 @@ def summarize(report, mode):
     def ratio(a, b):
         return statistics.median(float(row[a]) / float(row[b]) for row in rows)
 
-    if "--private" in mode:
-        for case in ("sign", "reuse", "normal", "hardened", "path"):
+    if "--private" in mode or "--protocols" in mode:
+        cases = (("roster", "musig", "pre_sign", "pre_verify", "adapt", "extract")
+                 if "--protocols" in mode else ("sign", "reuse", "normal", "hardened", "path"))
+        for case in cases:
             old, new = f"rust_{case}_ns", f"fastp_{case}_ns"
             baseline = statistics.median(float(row[old]) for row in rows)
             fast = statistics.median(float(row[new]) for row in rows)
@@ -163,6 +167,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--stages", action="store_true", help="profile fastp verification stages")
     mode.add_argument("--children", action="store_true", help="derive 100 public HD siblings")
+    mode.add_argument("--protocols", action="store_true", help="measure MuSig2 and adaptor signatures")
     mode.add_argument("--private", action="store_true", help="measure signing and private HD derivation")
     mode.add_argument("--report", action="store_true", help="run all comparisons on one build")
     mode.add_argument("--standalone", type=Path, help="export the no_std wallet into a new directory")

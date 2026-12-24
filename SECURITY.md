@@ -26,12 +26,23 @@ reproducer. Keep private keys and real wallet data out of reports.
 ## Standalone fastp experiment
 
 The [draft 4 adapter](interop/fastp/README.md) has a separate implementation
-of signing and private HD derivation. Keep inputs synthetic. Its secret
+of signing, private HD derivation, MuSig2 and adaptor signatures.
+Keep inputs synthetic. Its secret
 scalars use the backend's fixed-base operation, including the unreleased
 response in the signing self-check. The variable-time half of that check
 uses public points and the challenge. Public keys, commitments, messages,
 indices, lengths and final validity predicates are observable. The caller
 provides auxiliary randomness. Signing returns no bytes on a failed check.
+
+MuSig2 requires a caller-supplied cryptographic RNG implementing
+`rand_core::TryCryptoRng`. Supply 32 fresh, secret bytes per reservation.
+RNG failure aborts the attempt. Never reuse entropy, clone RNG state or
+restore a snapshot with a live nonce. A claim or signature attempt consumes
+its handle even on failure. Rust ownership cannot prevent process forks
+or rollback. Authenticate the roster, aggregate key, tweaks and message.
+Roster order, public nonce pairs, tweaks and adaptor points are public.
+Use a dedicated adaptor secret. Anyone with the pre-signature and its
+completion can recover that secret.
 
 The adapter uses fastp's `Secret` wrapper for selected buffers and clears
 selected arithmetic words. Input buffers, moved values, SHAKE state,

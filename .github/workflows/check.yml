@@ -188,7 +188,7 @@ jobs:
           ref: 621d3bb8e3ccf8643a1313177a997361cb538d52
           path: bips
           persist-credentials: false
-      - name: Check both Rust verifiers against the draft and the C libraries
+      - name: Compare the v4 wallets and check Schnorr against the draft and C libraries
         run: |
           rustfmt --edition=2024 --check interop/fastp/bench/main.rs
           rustfmt --edition=2024 --check interop/fastp/{public_tweak,private_scalar}.rs
@@ -210,7 +210,7 @@ jobs:
           python3 -B "$ref" target/release/examples/verify 1 2
           cargo build --release --locked --example verify
           python3 -B "$ref" target/release/examples/verify 1 2
-      - name: Trace synthetic private key, seed and auxiliary data through signing and HD
+      - name: Trace synthetic wallet secrets through signing, HD, MuSig2 and adaptor operations
         run: |
           sudo apt-get update && sudo apt-get install -y valgrind
           scripts/check-fastp-ct.sh "$RUNNER_TEMP/hashstone-fastp"

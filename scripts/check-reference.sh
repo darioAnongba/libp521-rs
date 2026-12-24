@@ -32,7 +32,8 @@ lean -DwarningAsError=true --root=lean -o "$tmp/Envelope.olean" lean/Envelope.le
 if [ "$draft" = v4 ]; then
     lean -DwarningAsError=true --root=lean -o "$tmp/Fastp.olean" lean/Fastp.lean
     lean -DwarningAsError=true --root=lean -o "$tmp/FastpWallet.olean" lean/FastpWallet.lean
-    lean -DwarningAsError=true lean/FastpSigning.lean
+    lean -DwarningAsError=true --root=lean -o "$tmp/FastpSigning.olean" lean/FastpSigning.lean
+    lean -DwarningAsError=true lean/FastpProtocols.lean
 fi
 lean -DwarningAsError=true lean/Nonces.lean
 if [ "$draft" != v4 ]; then

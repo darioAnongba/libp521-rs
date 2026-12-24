@@ -256,3 +256,146 @@ fn private_hd() {
     assert_eq!(&data[207..215], &4u64.to_be_bytes());
     assert_eq!(&data[215..], &index.to_be_bytes());
 }
+
+// All arrays below are symbolic. Keep the offsets independent of absorb.
+fn part_at(bytes: &[u8], offset: usize, part: &[u8]) {
+    assert_eq!(
+        &bytes[offset..offset + 8],
+        &(part.len() as u64).to_be_bytes()
+    );
+    assert_eq!(&bytes[offset + 8..offset + 8 + part.len()], part);
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn adaptor_transcript() {
+    let masked: [u8; 66] = kani::any();
+    let pk: [u8; 66] = kani::any();
+    let point: [u8; 66] = kani::any();
+    let msg: [u8; 32] = kani::any();
+    let data = trace::<66, 333>(b"schnorr/adaptor/nonce", &[&masked, &pk, &point, &msg]);
+    part_at(&data, 34, b"schnorr/adaptor/nonce");
+    assert_eq!(&data[63..71], &66u64.to_be_bytes());
+    part_at(&data, 71, &masked);
+    part_at(&data, 145, &pk);
+    part_at(&data, 219, &point);
+    part_at(&data, 293, &msg);
+}
+
+#[kani::proof]
+fn adaptor_encoding() {
+    let raw: [u8; 66] = kani::any();
+    let neg = super::adaptor::negate(raw);
+    assert_eq!(neg[0] & 127, raw[0] & 127);
+    assert_ne!(neg[0] >> 7, raw[0] >> 7);
+    assert_eq!(neg[1..], raw[1..]);
+    assert_eq!(super::adaptor::negate(neg), raw);
+    let a: [u8; 132] = kani::any();
+    let b: [u8; 132] = kani::any();
+    assert_eq!(
+        super::adaptor::same_commitment(&a, &b),
+        a[0] == b[0] && a[1..66] == b[1..66]
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(134)]
+fn musig_slots() {
+    let keys: [[u8; 66]; 3] = kani::any();
+    assert_eq!(
+        super::musig2::distinct(&keys),
+        keys[0] != keys[1] && keys[0] != keys[2] && keys[1] != keys[2]
+    );
+    let pairs: [[u8; 132]; 2] = kani::any();
+    let own: [u8; 132] = kani::any();
+    let i: usize = kani::any();
+    assert_eq!(super::musig2::distinct(&pairs), pairs[0] != pairs[1]);
+    assert_eq!(
+        super::musig2::local_pair(&pairs, i, &own),
+        (i == 0 && own == pairs[0]) || (i == 1 && own == pairs[1])
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn musig_aggregate() {
+    let keys: [[u8; 66]; 2] = kani::any();
+    let list: [u8; 64] = kani::any();
+    let data = trace::<64, 200>(b"musig/list", &[keys.as_flattened()]);
+    part_at(&data, 34, b"musig/list");
+    assert_eq!(&data[52..60], &64u64.to_be_bytes());
+    assert_eq!(&data[60..68], &132u64.to_be_bytes());
+    assert_eq!(&data[68..134], &keys[0]);
+    assert_eq!(&data[134..], &keys[1]);
+    let weight = trace::<66, 208>(b"musig/weight", &[&list, &keys[0]]);
+    part_at(&weight, 34, b"musig/weight");
+    assert_eq!(&weight[54..62], &66u64.to_be_bytes());
+    part_at(&weight, 62, &list);
+    part_at(&weight, 134, &keys[0]);
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn musig_binding() {
+    let u: [u8; 66] = kani::any();
+    let v: [u8; 66] = kani::any();
+    let pk: [u8; 66] = kani::any();
+    let msg: [u8; 32] = kani::any();
+    let data = trace::<66, 325>(b"musig/binding", &[&u, &v, &pk, &msg]);
+    part_at(&data, 34, b"musig/binding");
+    assert_eq!(&data[55..63], &66u64.to_be_bytes());
+    part_at(&data, 63, &u);
+    part_at(&data, 137, &v);
+    part_at(&data, 211, &pk);
+    part_at(&data, 285, &msg);
+}
+
+#[kani::proof]
+#[kani::unwind(68)]
+fn musig_nonce_modes() {
+    let fresh: [u8; 32] = kani::any();
+    let d: [u8; 66] = kani::any();
+    let pk: [u8; 66] = kani::any();
+    let list: [u8; 64] = kani::any();
+    let q: [u8; 66] = kani::any();
+    let msg: [u8; 32] = kani::any();
+    let second: bool = kani::any();
+    let early = if second {
+        b"musig/early/nonce2"
+    } else {
+        b"musig/early/nonce1"
+    };
+    let pre = if second {
+        b"musig/pre/nonce2"
+    } else {
+        b"musig/pre/nonce1"
+    };
+    let bound = if second {
+        b"musig/nonce2"
+    } else {
+        b"musig/nonce1"
+    };
+    let a = trace::<66, 256>(early, &[&fresh, &d, &pk]);
+    let b = trace::<66, 400>(pre, &[&fresh, &d, &pk, &list, &q]);
+    let c = trace::<66, 436>(bound, &[&fresh, &d, &pk, &list, &q, &msg]);
+    part_at(&a, 34, early);
+    part_at(&b, 34, pre);
+    part_at(&c, 34, bound);
+    assert_eq!(&a[60..68], &66u64.to_be_bytes());
+    assert_eq!(&b[58..66], &66u64.to_be_bytes());
+    assert_eq!(&c[54..62], &66u64.to_be_bytes());
+    part_at(&a, 68, &fresh);
+    part_at(&a, 108, &d);
+    part_at(&a, 182, &pk);
+    part_at(&b, 66, &fresh);
+    part_at(&b, 106, &d);
+    part_at(&b, 180, &pk);
+    part_at(&c, 62, &fresh);
+    part_at(&c, 102, &d);
+    part_at(&c, 176, &pk);
+    part_at(&c, 250, &list);
+    part_at(&c, 322, &q);
+    part_at(&b, 254, &list);
+    part_at(&b, 326, &q);
+    part_at(&c, 396, &msg);
+}

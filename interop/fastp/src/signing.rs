@@ -2,7 +2,7 @@
 use super::{Extra, PublicKey, Secret, Work, transcript};
 use fastp::Point;
 
-fn packed(p: Point<66>) -> [u8; 66] {
+pub(super) fn packed(p: Point<66>) -> [u8; 66] {
     let mut x = p.0[0];
     x[0] |= (p.0[1][65] & 1) << 7;
     x
@@ -11,7 +11,7 @@ fn packed(p: Point<66>) -> [u8; 66] {
 /// A canonical, nonzero private scalar. The caller owns and must protect
 /// the original input. No Debug, Clone or implicit serialization.
 pub struct SigningKey {
-    scalar: Secret<66>,
+    pub(super) scalar: Secret<66>,
 }
 
 impl SigningKey {
@@ -26,6 +26,13 @@ impl SigningKey {
         Some(packed(curve.secret_point(work, &self.scalar).ok()?))
     }
 
+    pub(super) fn masked(&self, aux: &[u8; 32]) -> Secret<66> {
+        let mut masked = Secret::zero();
+        transcript::expand_into(b"schnorr/aux", &[aux], &mut masked.0);
+        transcript::mask(&mut masked.0, &self.scalar.0);
+        masked
+    }
+
     /// Sign the original message, checking the equation before release.
     /// Supply fresh auxiliary randomness for each signature.
     pub fn sign(
@@ -36,12 +43,8 @@ impl SigningKey {
         aux: &[u8; 32],
     ) -> Option<[u8; 132]> {
         let pk = self.public_key(curve, work)?;
-        let mut masked = Secret::zero();
-        transcript::expand_into(b"schnorr/aux", &[aux], &mut masked.0);
-        transcript::mask(&mut masked.0, &self.scalar.0);
-        let mut nonce = Secret::zero();
-        transcript::expand_into(b"schnorr/nonce", &[&masked.0, &pk, message], &mut nonce.0);
-        transcript::reduce_secret(&mut nonce.0);
+        let masked = self.masked(aux);
+        let nonce = transcript::secret_draw(b"schnorr/nonce", &[&masked.0, &pk, message]);
         // The fixed-base routine rejects zero without retrying.
         let r = packed(curve.secret_point(work, &nonce).ok()?);
         let e = transcript::challenge(&r, &pk, message);
@@ -53,7 +56,7 @@ impl SigningKey {
 
 // Keep the unreleased response away from variable-time check_claim.
 // Re-read the actual public encodings and recompute the challenge.
-fn checked(
+pub(super) fn checked(
     curve: &Extra<'_, 66>,
     work: &mut Work,
     pk: &[u8; 66],
@@ -76,7 +79,7 @@ fn checked(
     Some(sig)
 }
 
-fn response_matches(
+pub(super) fn response_matches(
     curve: &Extra<'_, 66>,
     work: &mut Work,
     rhs: Option<Point<66>>,

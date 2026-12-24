@@ -12,6 +12,7 @@ asm = ["fastp/asm"]
 
 [dependencies]
 fastp = { path = "upstream", default-features = false }
+rand_core = { version = "0.10.1", default-features = false }
 tiny-keccak = { version = "2.0.2", features = ["shake"] }
 
 [profile.dev.package.fastp]

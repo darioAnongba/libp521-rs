@@ -1,32 +1,12 @@
 // Synthetic inputs only. Both sides import a fresh scalar or full node
 // inside each cold sample. Seed expansion and curve setup are shared costs
 // outside the timed region. Every signing call includes its own self-check.
+use super::pair;
 use hashstone_fastp::{Extra, PrivateNode, SigningKey as FastKey, Work};
 use p521_bitcoin::v4::{SigningKey, hd::Node};
-use std::{hint::black_box, time::Instant};
 
 const COUNT: usize = 32;
 const PATH: [u32; 5] = [0x8000_0054, 0x8000_0000, 0x8000_0000, 0, 42];
-
-fn pair<A, B>(
-    round: usize,
-    mut old: impl FnMut(usize) -> A,
-    mut new: impl FnMut(usize) -> B,
-) -> [f64; 2] {
-    fn time<T>(f: &mut impl FnMut(usize) -> T) -> f64 {
-        let start = Instant::now();
-        for i in 0..COUNT {
-            black_box(f(black_box(i)));
-        }
-        start.elapsed().as_secs_f64() * 1e9 / COUNT as f64
-    }
-    if round.is_multiple_of(2) {
-        [time(&mut old), time(&mut new)]
-    } else {
-        let fast = time(&mut new);
-        [time(&mut old), fast]
-    }
-}
 
 pub fn run(curve: &Extra<'_, 66>, work: &mut Work, test_only: bool) {
     let roots: Vec<_> = (0..COUNT)
@@ -93,6 +73,7 @@ pub fn run(curve: &Extra<'_, 66>, work: &mut Work, test_only: bool) {
     );
     for round in 0..18 {
         let cold = pair(
+            COUNT,
             round,
             |i| {
                 SigningKey::from_bytes(scalar(i))
@@ -108,12 +89,14 @@ pub fn run(curve: &Extra<'_, 66>, work: &mut Work, test_only: bool) {
             },
         );
         let reuse = pair(
+            COUNT,
             round,
             |i| old_keys[i].sign(&message(i), &aux(i)).unwrap(),
             |i| new_keys[i].sign(curve, work, &message(i), &aux(i)).unwrap(),
         );
         let mut derive = |indices: &[u32]| {
             pair(
+                COUNT,
                 round,
                 |i| {
                     let mut key = Node::from_private(&roots[i]).unwrap();

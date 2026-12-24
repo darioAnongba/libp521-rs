@@ -14,6 +14,9 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 // Arrays of synthetic bytes and expected verdicts from the two reference fixtures.
 include!(env!("PUBLIC_CASES"));
 
+mod fixture;
+mod protocols;
+
 #[unsafe(no_mangle)]
 pub extern "C" fn check() -> u32 {
     let mut work = Work::new();
@@ -60,5 +63,6 @@ pub extern "C" fn check() -> u32 {
         node = node.child(&verifier, &mut work, index).unwrap();
         assert!(node.to_public(&verifier, &mut work).as_ref() == Some(*expected));
     }
+    protocols::run(&verifier, &mut work, |_| {});
     CASES.len() as u32
 }
