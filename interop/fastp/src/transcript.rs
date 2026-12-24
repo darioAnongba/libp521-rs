@@ -49,7 +49,7 @@ pub(super) fn absorb<const N: usize>(tag: &[u8], parts: &[&[u8]], mut sink: impl
     }
 }
 
-fn expand<const N: usize>(tag: &[u8], parts: &[&[u8]]) -> [u8; N] {
+pub(super) fn expand<const N: usize>(tag: &[u8], parts: &[&[u8]]) -> [u8; N] {
     let mut out = [0; N];
     expand_into(tag, parts, &mut out);
     out
@@ -59,6 +59,13 @@ pub(super) fn expand_into<const N: usize>(tag: &[u8], parts: &[&[u8]], out: &mut
     let mut hash = Shake::v256();
     absorb::<N>(tag, parts, |bytes| hash.update(bytes));
     hash.finalize(out);
+}
+
+pub(super) fn secret_draw(tag: &[u8], parts: &[&[u8]]) -> fastp::Secret<66> {
+    let mut x = fastp::Secret::zero();
+    expand_into(tag, parts, &mut x.0);
+    reduce_secret(&mut x.0);
+    x
 }
 
 pub(super) fn challenge(r: &[u8], pk: &[u8], message: &[u8]) -> [u8; 66] {

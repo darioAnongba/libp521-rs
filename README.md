@@ -13,7 +13,8 @@ same byte vectors as the Go and Lean implementations.
 
 The separate [draft 4 fastp experiment](interop/fastp/README.md) runs with
 `no_std`, without an allocator or RustCrypto. It signs and verifies Schnorr
-messages, derives private and public HD nodes and checks public children.
+messages, derives private and public HD nodes, checks public children,
+runs MuSig2 sessions and supports checked adaptor signatures.
 The wallet crate below still uses RustCrypto.
 
 ## What works

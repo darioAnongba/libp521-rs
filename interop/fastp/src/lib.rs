@@ -2,12 +2,15 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod adaptor;
+pub mod musig2;
 #[cfg(kani)]
 mod proofs;
 mod signing;
 mod transcript;
 mod wallet;
 
+pub use rand_core;
 pub use signing::{PrivateNode, SigningKey};
 pub use wallet::{PublicKey, PublicNode};
 

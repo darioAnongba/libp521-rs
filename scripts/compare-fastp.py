@@ -46,6 +46,8 @@ def prepare(notes, temp):
     (adapter / "tests/hd-public.txt").write_text("\n".join(public) + "\n", encoding="ascii")
     private = [line for line in hd if line.split()[0].endswith(".private")]
     (adapter / "tests/hd-private.txt").write_text("\n".join(private) + "\n", encoding="ascii")
+    for name in ("adaptor", "session", "preprocess", "tweaked"):
+        shutil.copy(ROOT / f"tests/vectors/{name}.txt", adapter / "tests")
     archive = temp / "fastp.tar"
     run("git", "archive", "-o", archive, f"{NOTES}:{code}", "small/Cargo.toml",
         "small/README.md", "small/rust", "small/asm", "parts", cwd=notes)
