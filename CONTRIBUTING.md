@@ -13,12 +13,22 @@ Use stable Rust with rustfmt and Clippy. With elan installed,
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --release
+cargo test --locked --release --no-default-features
+cargo test --locked --release --manifest-path interop/rustcrypto/Cargo.toml
+cargo tree --locked --edges normal,build
+cargo bench --locked --bench backends
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 lean -DwarningAsError=true lean/Invariants.lean
 lean -DwarningAsError=true lean/Generator.lean
 cargo bench --locked --bench protocols
 cargo bench --locked --bench verification -- --noplot --sample-size 30 --warm-up-time 1 --measurement-time 3
 ```
+
+The consumer tree must exclude the RustCrypto reference. Run the
+[fastp comparison](interop/fastp/README.md) to check the vendored source
+against its pin and exercise the standalone draft 4 adapter. The
+`backends` bench compares the full default wallet with the frozen
+reference in one process. Use the same machine and Cargo profile.
 
 ## C interoperability and benchmarks
 
@@ -164,7 +174,8 @@ scripts/check-wire.sh
 scripts/check-scalars.sh
 ```
 
-The scalar and arithmetic trace checks require a 64-bit machine and
+The scalar and arithmetic trace checks exercise the frozen RustCrypto
+reference. They require a 64-bit machine and
 Python 3. Run `scripts/check-arithmetic.sh` with Lean and stable Rust to
 compare intermediate states. It uses a temporary copy of the locked
 dependency and changes only the temporary package's source mapping.
@@ -174,7 +185,7 @@ review those files against [the models](lean/README.md) before updating
 the digests.
 
 Use `scripts/check-scalars.sh` to supply the extracted helpers to Kani.
-It checks the default backend, then uses `cfg(miri)` to select portable Rust
+It checks the reference backend, then uses `cfg(miri)` to select portable Rust
 for operations that would otherwise reach inline assembly. The second pass
 is a functional check of that configuration. The third pass checks the
 SafeGCD wide arithmetic in a temporary package. It uses the default

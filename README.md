@@ -11,11 +11,22 @@ same byte vectors as the Go and Lean implementations.
 > **Research only.** Use synthetic keys. These unaudited drafts can change
 > incompatibly. Never use them to secure funds. P-521 is a classical curve.
 
+All three drafts use [fastp](vendor/fastp/README.md) for P-521 arithmetic
+and tiny-keccak for SHAKE256. The [RustCrypto wallet](interop/rustcrypto)
+is a development dependency for differential tests and benchmarks.
+There is no runtime backend selection. The crate uses `std` and enables
+assembly on supported targets by default. Use `--no-default-features`
+for portable fastp. See [build and memory notes](SECURITY.md#secret-dependent-control-flow).
+
+**API change** — `SigningKey::to_bytes`, `AdaptorSecret::to_bytes` and
+private `Node::to_private` now return `SecretBytes<N>`. Update explicit
+`zeroize::Zeroizing<[u8; N]>` annotations. The new wrapper dereferences
+to the same byte array and wipes its buffer on drop. Wire formats are unchanged.
+
 The separate [draft 4 fastp experiment](interop/fastp/README.md) runs with
 `no_std`, without an allocator or RustCrypto. It signs and verifies Schnorr
 messages, derives private and public HD nodes, checks public children,
 runs MuSig2 sessions and supports checked adaptor signatures.
-The wallet crate below still uses RustCrypto.
 
 ## What works
 
@@ -90,7 +101,7 @@ fn main() -> Result<(), p521_bitcoin::Error> {
 self-checks. A verifier without the secret key can call
 `PublicKey::prepare_verifier`. For repeated MuSig2 combinations, call
 `Roster::prepare_verifier` after applying tweaks. The table costs about
-32 KiB on draft 4 or 22 KiB on drafts 5 and 6. For a single signature use
+5.8 KiB per prepared key on every draft. For a single signature use
 `PublicKey::verify` directly. See [setup costs and timings](BENCHMARKS.md).
 
 ## Protocol boundaries
@@ -133,13 +144,17 @@ See the [compatibility review](REVIEW.md) for scope and assumptions.
 
 - [Rust and Go](tests/go.rs) derive the same keys and signatures in 33 cases per draft,
   then cosign over a local pipe with independent OS randomness.
+- [Differential tests](tests/differential.rs) compare 99 deterministic wallet
+  paths and run 36 mixed fastp and RustCrypto MuSig2 sessions across the drafts.
 - [Lean](lean/README.md) checks selected protocol and arithmetic models,
-  including [Montgomery arithmetic](lean/README.md#montgomery-conversion)
+  including [fastp draw reduction and weighted sums](lean/FastpBackend.lean).
+  The reference checks cover [Montgomery arithmetic](lean/README.md#montgomery-conversion)
   and [scalar inversion](lean/README.md#scalar-inversion).
   The [inversion theorem](lean/Prime.lean) uses the certified prime order
   to prove that the word model rejects zero and inverts every other
   canonical scalar. Kani checks [wire conversions](verify/wire.rs) and [scalar operations](verify/scalar.rs)
-  in Rust, including the locked RustCrypto backend on 64-bit targets.
+  in the locked 64-bit RustCrypto reference. Separate [fastp harnesses](interop/fastp/src/proofs.rs)
+  cover selected byte operations, including the scalar parser shared with this crate.
 - [Arithmetic traces](lean/README.md#arithmetic-traces) compare each
   Montgomery row and SafeGCD batch with Lean on synthetic inputs.
 - [Secret-flow checks](SECURITY.md#secret-dependent-control-flow) exercise

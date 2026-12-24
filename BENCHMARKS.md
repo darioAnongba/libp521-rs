@@ -1,5 +1,34 @@
 # Wallet benchmarks
 
+## Current default wallet
+
+Run `cargo bench --locked --bench backends` to compare fastp and the
+[frozen RustCrypto wallet](interop/rustcrypto) at `8ff23ab` in the same
+process. [The driver](benches/backends.rs) times draft 4 calls in nanoseconds.
+It alternates wallet order, discards two warm-up rounds and records 16
+rounds of 16 calls each. For paired speedups, take the median of the
+RustCrypto time divided by the fastp time within each round. CI prints the
+raw results in the `rust` job. Treat runner timings as observations only.
+
+Both wallets use synthetic 32-byte messages, warm keys and prebuilt rosters.
+The signing and pre-signing calls include the self-check. Direct verification
+starts with a decoded key. Prepared verification excludes table setup.
+Child timings include serialization with a cached parent. MuSig2 includes
+fresh nonce generation through combination. Batch columns time a whole
+eight-signature batch with one repeated key or eight distinct keys.
+
+For the same key in adjacent rows, fastp combines the weighted challenges
+before multiplying by the key. The wallet retains full-width weights.
+Distinct keys still need separate products, which can cost more than the
+RustCrypto multiscalar implementation. Measure both workloads.
+
+`scripts/compare-c.py` measures the current default against C and Go.
+The tables below predate the backend switch. Their Rust wallet columns
+refer to the cited RustCrypto revisions. `scripts/compare-fastp.py` still
+compares the separate no_std export against the frozen reference.
+
+## Standalone draft 4 adapter
+
 For the separate [Hashstone verification comparison](interop/fastp/README.md),
 the Rust fastp adapter and the C verifier in Hashstone PR #7 both took
 about 5.3 times as long as BIP340 on an M4 Pro. That timing includes public
