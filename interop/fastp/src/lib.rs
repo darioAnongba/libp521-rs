@@ -1,15 +1,17 @@
-//! Experimental Hashstone v4 verification. Public inputs only.
+//! Experimental Hashstone v4 signatures and HD wallet operations. Synthetic inputs only.
 #![no_std]
 #![forbid(unsafe_code)]
 
 #[cfg(kani)]
 mod proofs;
+mod signing;
 mod transcript;
 mod wallet;
 
+pub use signing::{PrivateNode, SigningKey};
 pub use wallet::{PublicKey, PublicNode};
 
-pub use fastp::{CURVE_WORDS, Cpu, EXTRA_WORDS, Extra, P521, Work};
+pub use fastp::{CURVE_WORDS, Cpu, EXTRA_WORDS, Extra, P521, Secret, Work};
 use fastp::{Claim, Point};
 
 /// Load a packed66 point into the SEC1 representation used by fastp.

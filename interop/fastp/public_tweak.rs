@@ -20,6 +20,11 @@ impl Extra<'_, 66> {
         // Same complete path as check_claim. Includes zero and doubling.
         c.apart(m, &w.once)?;
 
+        self.affine_result(w)
+    }
+
+    fn affine_result(&self, w: &mut Work) -> Result<Point<66>, Error> {
+        let c = self.of;
         // Emit just the affine conversion from Curve::public_key. The
         // reserved element range ends at FIRST. No secret or nonce slots.
         let p = &mut w.p;

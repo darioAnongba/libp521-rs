@@ -23,7 +23,23 @@ reproducer. Keep private keys and real wallet data out of reports.
 - Selected buffers use zeroization. Copies, compiler temporaries, timing
   behavior and fault resistance have not been audited.
 
-## Secret-dependent control flow
+## Standalone fastp experiment
+
+The [draft 4 adapter](interop/fastp/README.md) has a separate implementation
+of signing and private HD derivation. Keep inputs synthetic. Its secret
+scalars use the backend's fixed-base operation, including the unreleased
+response in the signing self-check. The variable-time half of that check
+uses public points and the challenge. Public keys, commitments, messages,
+indices, lengths and final validity predicates are observable. The caller
+provides auxiliary randomness. Signing returns no bytes on a failed check.
+
+The adapter uses fastp's `Secret` wrapper for selected buffers and clears
+selected arithmetic words. Input buffers, moved values, SHAKE state,
+intermediate points and compiler temporaries can retain data. The portable
+build and the emulator checks imply no timing guarantees on embedded CPUs.
+The new bridge uses pinned backend internals outside the upstream proofs.
+
+## Secret-dependent control flow in the RustCrypto wallet
 
 Signing, private derivation and adaptor completion use the regular RustCrypto
 group operations. Only public batch verification opts into variable-time

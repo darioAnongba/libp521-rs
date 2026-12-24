@@ -50,11 +50,15 @@ pub(super) fn absorb<const N: usize>(tag: &[u8], parts: &[&[u8]], mut sink: impl
 }
 
 fn expand<const N: usize>(tag: &[u8], parts: &[&[u8]]) -> [u8; N] {
+    let mut out = [0; N];
+    expand_into(tag, parts, &mut out);
+    out
+}
+
+pub(super) fn expand_into<const N: usize>(tag: &[u8], parts: &[&[u8]], out: &mut [u8; N]) {
     let mut hash = Shake::v256();
     absorb::<N>(tag, parts, |bytes| hash.update(bytes));
-    let mut out = [0; N];
-    hash.finalize(&mut out);
-    out
+    hash.finalize(out);
 }
 
 pub(super) fn challenge(r: &[u8], pk: &[u8], message: &[u8]) -> [u8; 66] {
@@ -126,5 +130,40 @@ fn all_quotient_boundaries() {
             }
         }
         assert_eq!(reduce(x), one);
+    }
+}
+
+// Same bound as reduce. Always compute the second subtraction and select
+// with the final borrow. Do not compare secret byte slices lexicographically.
+pub(super) fn reduce_secret(x: &mut [u8; 66]) {
+    subtract(x, i32::from(x[0] >> 1));
+    let mut diff = fastp::Secret::<66>::zero();
+    finish_secret(x, &mut diff.0);
+}
+
+pub(super) fn finish_secret(x: &mut [u8; 66], diff: &mut [u8; 66]) {
+    let mut borrow = 0;
+    for i in (0..66).rev() {
+        (diff[i], borrow) = subtract_digit(x[i], ORDER[i], 1, borrow);
+    }
+    let keep = core::hint::black_box(borrow as u8);
+    for (byte, &other) in x.iter_mut().zip(diff.iter()) {
+        *byte = (*byte & keep) | (other & !keep);
+    }
+}
+
+pub(super) fn valid_secret(x: &[u8; 66]) -> bool {
+    let mut borrow = 0;
+    let mut any = 0;
+    for i in (0..66).rev() {
+        any |= x[i];
+        borrow = subtract_digit(x[i], ORDER[i], 1, borrow).1;
+    }
+    (any != 0) & (borrow == -1)
+}
+
+pub(super) fn mask(bytes: &mut [u8; 66], secret: &[u8; 66]) {
+    for (a, b) in bytes.iter_mut().zip(secret) {
+        *a ^= b;
     }
 }

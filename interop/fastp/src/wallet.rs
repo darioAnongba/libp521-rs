@@ -6,7 +6,7 @@ use fastp::{Claim, Extra, Point, Work};
 /// remain part of every challenge even when reusing the decoded point.
 pub struct PublicKey<'a> {
     bytes: &'a [u8; 66],
-    point: Point<66>,
+    pub(super) point: Point<66>,
 }
 
 impl<'a> PublicKey<'a> {

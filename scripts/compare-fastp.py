@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare packed66 v4 verification to BIP340 with public data and pinned sources."""
+"""Compare v4 wallet operations and BIP340 verification with synthetic fixtures."""
 
 import argparse
 import csv
@@ -40,10 +40,12 @@ def prepare(notes, temp):
     adapter = temp / "adapter"
     shutil.copytree(ADAPTER, adapter, ignore=shutil.ignore_patterns("target", "upstream", "bench", "__pycache__"))
     shutil.copy(ROOT / "LICENSE", adapter)
-    # Reuse only the public rows checked by check-reference.sh against v4.
+    # Synthetic Lean fixtures checked by check-reference.sh against v4.
     hd = (ROOT / "tests/vectors/hd.txt").read_text(encoding="ascii").splitlines()
     public = [line for line in hd if line.split()[0].endswith((".public", ".id"))]
     (adapter / "tests/hd-public.txt").write_text("\n".join(public) + "\n", encoding="ascii")
+    private = [line for line in hd if line.split()[0].endswith(".private")]
+    (adapter / "tests/hd-private.txt").write_text("\n".join(private) + "\n", encoding="ascii")
     archive = temp / "fastp.tar"
     run("git", "archive", "-o", archive, f"{NOTES}:{code}", "small/Cargo.toml",
         "small/README.md", "small/rust", "small/asm", "parts", cwd=notes)
@@ -51,11 +53,11 @@ def prepare(notes, temp):
     small = temp / "small"
     run("sh", "../parts/join.sh", cwd=small)
     shutil.copy(notes / "LICENSE-MIT", small)
-    # Keep the public-only bridge separate and the upstream checkout pristine.
-    bridge = adapter / "public_tweak.rs"
-    bridge.rename(small / "rust/src/public_tweak.rs")
+    # Include local bridges only in this exported copy.
     with (small / "rust/src/public.rs").open("a", encoding="utf8") as module:
-        module.write('\ninclude!("public_tweak.rs");\n')
+        for name in ("public_tweak.rs", "private_scalar.rs"):
+            (adapter / name).rename(small / "rust/src" / name)
+            module.write(f'\ninclude!("{name}");\n')
     small.rename(adapter / "upstream")
     return adapter
 

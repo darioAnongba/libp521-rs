@@ -22,6 +22,14 @@ fn draft_signature_and_encodings() {
     let mut sig = bytes::<132>(
         "01A1E4DB6967154C560429B2985F98BBBC2A3EA3BAE8820EF2A55B3C6502667E3F698C6B48F5A889347302B860E9F6AA7DD068100AC518DEDADFC3D020096E5C291300D6E7342F7A147D420B4D714E9B1B142A9C5DD3CEDAB98FE3D2D2C2AFC73FAA61A347B898A8D9A31FDF454E708CBD313EF4A3A7EC165CE6FDB46C21AC84132F7F27",
     );
+    let mut d = [0; 66];
+    d[65] = 3;
+    let signer = hashstone_fastp::SigningKey::from_bytes(&d).unwrap();
+    assert_eq!(signer.public_key(&verifier, &mut work), Some(pk));
+    assert_eq!(
+        signer.sign(&verifier, &mut work, &[0; 32], &[0; 32]),
+        Some(sig)
+    );
     let cached = PublicKey::parse(&verifier, &mut work, &pk).unwrap();
     assert_eq!(cached.as_bytes(), &pk);
     assert!(cached.verify(&verifier, &mut work, &[0; 32], &sig));
@@ -169,4 +177,71 @@ fn public_tweak_exceptions() {
     assert!(add(g, order).is_err());
     assert!(add(Point([[0; 66]; 2]), one).is_err());
     assert_eq!(add(twice, negative_one), Ok(g));
+}
+
+#[test]
+fn private_wallet_path() {
+    use hashstone_fastp::{PrivateNode, SigningKey};
+    let mut work = Work::new();
+    let mut storage = vec![0; CURVE_WORDS];
+    let mut extra = vec![0; EXTRA_WORDS];
+    let curve = P521::new(&mut storage, &mut work, Cpu::detect()).unwrap();
+    let curve = curve.extend(&mut extra, &mut work).unwrap();
+
+    assert!(SigningKey::from_bytes(&[0; 66]).is_none());
+    assert!(SigningKey::from_bytes(&[255; 66]).is_none());
+    assert!(SigningKey::from_bytes(&[1; 65]).is_none());
+    assert!(SigningKey::from_bytes(&[1; 67]).is_none());
+    for len in 0..=65 {
+        assert_eq!(
+            PrivateNode::master(&[1; 65][..len]).is_some(),
+            (32..=64).contains(&len)
+        );
+    }
+    let seed: [u8; 64] = std::array::from_fn(|i| i as u8);
+    let mut node = PrivateNode::master(&seed).unwrap();
+    let mut public = include_str!("hd-public.txt")
+        .lines()
+        .filter(|line| line.contains(".public "));
+    let private = include_str!("hd-private.txt").lines();
+    assert_eq!(private.clone().count(), 4);
+    for (level, line) in private.enumerate() {
+        if level > 0 {
+            node = node
+                .child(&curve, &mut work, [0x8000_0007, 42, 17][level - 1])
+                .unwrap();
+        }
+        let raw = bytes::<146>(line.split_once(' ').unwrap().1);
+        let pk = bytes::<146>(public.next().unwrap().split_once(' ').unwrap().1);
+        assert_eq!(node.to_private().0, raw);
+        assert_eq!(node.to_public(&curve, &mut work), Some(pk));
+        assert!(PrivateNode::from_private(&pk).is_none());
+        assert!(PrivateNode::from_private(&raw[..145]).is_none());
+        assert!(PublicNode::parse(&curve, &mut work, &raw).is_none());
+        let restored = PrivateNode::from_private(&raw).unwrap();
+        assert_eq!(restored.to_private().0, raw);
+        for msg in [&[][..], &[42; 32], &[11; 137]] {
+            let sig = restored
+                .key()
+                .sign(&curve, &mut work, msg, &[9; 32])
+                .unwrap();
+            assert!(verify(&curve, &mut work, &pk[80..], msg, &sig));
+            assert!(!verify(&curve, &mut work, &pk[80..], b"bad", &sig));
+        }
+        for i in (0..7).chain(if level == 0 { 8..16 } else { 8..8 }) {
+            let mut bad = raw;
+            bad[i] ^= 1;
+            assert!(PrivateNode::from_private(&bad).is_none());
+        }
+        let mut bad = raw;
+        bad[7] = 255;
+        assert!(
+            PrivateNode::from_private(&bad)
+                .unwrap()
+                .child(&curve, &mut work, u32::MAX)
+                .is_none()
+        );
+        bad[80..].fill(0);
+        assert!(PrivateNode::from_private(&bad).is_none());
+    }
 }

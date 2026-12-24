@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
-description = "Experimental packed66 v4 verification of Schnorr signatures and public HD children"
+description = "Experimental packed66 v4 Schnorr signatures and HD wallet operations"
 
 [features]
 default = ["asm"]
