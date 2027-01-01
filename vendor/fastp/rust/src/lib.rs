@@ -85,7 +85,7 @@ mod ifma;
 mod mulx;
 mod neon;
 
-pub use curve::public::{Claim, Extra, Secrets, EXTRA_WORDS, ROOM_WORDS};
+pub use curve::public::{Claim, Extra, Schnorr, Secrets, EXTRA_WORDS, ROOM_WORDS, SCHNORR_WORDS};
 pub use curve::{Curve, Error, Key, Peer, Point, Seed, Signature, Work, CURVE_WORDS, KEY_WORDS, P384, P521, PEER_WORDS};
 pub use curve::{COMB_EIGHT, COMB_FOURS, COMB_START, COMB_SUMS, COMB_TOP};
 pub use system::{store_bypass, Cpu, Secret};

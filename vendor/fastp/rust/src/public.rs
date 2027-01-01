@@ -1403,6 +1403,4 @@ impl<const L: usize> Extra<'_, L> {
     }
 }
 
-include!("../../../../interop/fastp/public_tweak.rs");
-
-include!("../../../../interop/fastp/private_scalar.rs");
+include!("bridge.rs");

@@ -3,12 +3,16 @@
 Source is [Anthropic note 000002](https://github.com/anthropics/crypto-notes/tree/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000002-fast-p521-p384/code/small)
 at `a9d52cd52f439085d5bcb306a8c318cd258878e9` under [MIT](LICENSE-MIT).
 
-The library needs `rust/src` and `asm` with the AArch64 assembly joined
-by the pinned `parts/join.sh`. Cargo uses a library-only manifest to
-avoid fetching sources, running a generator or requiring a checkout of
-the notes at build time. The only edit to upstream Rust is two includes
-at the end of `public.rs` for our bridges in `interop/fastp`.
+The vendored tree contains `rust/src` and `asm` with the AArch64 assembly
+joined by the pinned `parts/join.sh`. Cargo uses a library-only manifest so
+builds never fetch external sources or require a checkout of the notes.
 
-Run `python3 -B scripts/compare-fastp.py /path/to/crypto-notes --standalone /new/path`
-from the project root to check the tree against a fresh export of the
-pinned commit. Upstream proof claims do not extend to the bridges.
+Local additions to the upstream pin:
+- One `include!("bridge.rs");` line at the end of `rust/src/public.rs` and
+  re-exports of `Schnorr` and `SCHNORR_WORDS` in `rust/src/lib.rs`.
+- `rust/src/bridge.rs`, which adds 256-bit-challenge 43-column Schnorr
+  verification (`verify_short`, `rhs_short`), 8-column prepared verification
+  (`verify_prepared_short`, `rhs_prepared_short`), scalar 9×58 single-point
+  decompression (`decompress_one`), and public point/tweak/scalar helpers.
+
+Upstream proof claims do not extend to `bridge.rs`.
