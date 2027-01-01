@@ -1,3 +1,2 @@
 /target/
-/interop/rustcrypto/target/
-/vendor/fastp/target/
+/fuzz/target/
