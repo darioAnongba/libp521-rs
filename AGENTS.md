@@ -1,14 +1,17 @@
-# Working on p521-bitcoin
+# Working on `secp521r1`
 
-- Read README.md and SECURITY.md first. Keep the crate experimental and
-  unpublished. Use synthetic inputs only.
-- Keep framing and draw reduction in src/transcript.rs. Parse external
-  scalars strictly. Preserve both signs and reject infinity.
-- Keep deterministic MuSig2 entropy private to tests. Consume sessions by
-  value on every attempt. Verify shares and signatures before release.
-- Match the pinned draft. Never regenerate expectations from Rust output.
-  For wire changes run scripts/check-reference.sh with the pinned checkout.
-- Pair changes to modeled behavior with Lean and negative Rust tests.
-  State proof assumptions explicitly. Avoid sorry, admit and new axioms.
-- Run the checks in CONTRIBUTING.md. Report missing checks, distinguish
-  local results from hosted CI and keep benchmarks reproducible.
+- Read `README.md` and `SECURITY.md` first. Keep the crate experimental
+  (`publish = false`), proposal-agnostic, and tested with synthetic keys only.
+- Default build (`std`, `asm`) implements `bip-schnorr-secp521r1` with zero
+  Keccak and zero RustCrypto runtime dependencies. Keep `--no-default-features`
+  compiling and passing tests in zero-alloc `no_std` with only `fastp`.
+- Enforce `#![no_std]`, `#![forbid(unsafe_code)]`, and `#![deny(missing_docs)]`
+  at the crate root. Keep any `fastp` bridge additions minimal inside
+  `vendor/fastp/rust/src/bridge.rs` and document them in `vendor/fastp/README.md`.
+- Keep secret scalars (`d`, `k`, unreleased `s`) on `fastp`'s fixed-base path
+  (`secret_point`) and `scalar_sum`. Self-verify before releasing signatures.
+- Keep `cshake`, `adaptor`, `musig2`, and `hd` opt-in behind feature flags.
+  Never regenerate test vectors from Rust output; validate against the pinned
+  official CSV vectors and upstream C/Go references.
+- Run the full test, clippy, rustdoc, and dependency-tree checks from
+  `CONTRIBUTING.md`. Distinguish local results, hosted CI, and formal proofs.

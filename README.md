@@ -1,170 +1,155 @@
-# libp521-rs
+# `secp521r1`
 
-[![Checks](https://github.com/darioAnongba/libp521-rs/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/darioAnongba/libp521-rs/actions/workflows/check.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+Fast, `no_std`-compatible Schnorr signatures over **secp521r1 (NIST P-521)**,
+implementing `bip-schnorr-secp521r1` on top of the vendored
+[`fastp`](vendor/fastp/README.md) arithmetic engine
+([Anthropic note 000002](https://github.com/anthropics/crypto-notes/tree/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000002-fast-p521-p384)).
 
-The `p521-bitcoin` Rust crate implements the [packed P-521 wallet drafts](https://github.com/Roasbeef/libp521/blob/a19d6d29309f57b46885c9ead8d6605faef9c403/docs/wiki/specs/packed.md).
-Derive keys, sign messages and run a two-round MuSig2 session against the
-same byte vectors as the Go and Lean implementations.
+> **Status:** Experimental (`publish = false`). Use synthetic test keys only
+> until `bip-schnorr-secp521r1` stabilizes and an independent security audit
+> has been completed.
 
-> [!WARNING]
-> **Research only.** Use synthetic keys. These unaudited drafts can change
-> incompatibly. Never use them to secure funds. P-521 is a classical curve.
+## Highlights
 
-All three drafts use [fastp](vendor/fastp/README.md) for P-521 arithmetic
-and tiny-keccak for SHAKE256. The [RustCrypto wallet](interop/rustcrypto)
-is a development dependency for differential tests and benchmarks.
-There is no runtime backend selection. The crate uses `std` and enables
-assembly on supported targets by default. Use `--no-default-features`
-for portable fastp. See [build and memory notes](SECURITY.md#secret-dependent-control-flow).
+- **Exact `bip-schnorr-secp521r1` wire format:** 66-byte typed public keys
+  (`0x08..=0x0B`, including valid `x = 0`), 66-byte typed secret keys
+  (`0x10`/`0x14`), 131-byte signatures (`0x18..=0x1F`), and SEC 1 67-byte
+  compressed conversions.
+- **Zero Keccak in the default build:** Default features (`std`, `asm`) use
+  an internal FIPS 180-4 SHA-256 / `xSHA256` / RFC 8439 ChaCha20
+  implementation — default consumer dependencies are just `fastp` and
+  `getrandom`. Under `--no-default-features` (`no_std`, zero allocation), the
+  only dependency is `fastp`.
+- **High-speed verification and batching:**
+  - Single verification uses a 6-tooth 43-column comb for the 256-bit
+    challenge `e` (`258` doublings total) and **zero field square roots**.
+  - Prepared verification (`Verifier`) uses an 8-column dual comb (**8
+    doublings total**, zero square roots).
+  - `batch::verify` / `batch::verify_encoded` use SHA-256 + ChaCha20 128-bit
+    randomizers, 16-point batched decompression, and `fastp`'s multi-scalar
+    comb.
+- **Zero `unsafe` in crate code (`#![forbid(unsafe_code)]`)** and
+  `#![deny(missing_docs)]`. (Assembly lives inside the vendored `fastp`
+  backend when the `asm` feature is enabled.)
+- **Opt-in experimental extensions:** `cshake` (`cSHAKE128` / block-padded
+  `SHAKE128` alternative signing cXOFs), `adaptor`, `musig2`, and `hd`
+  (umbrella feature `experimental`), all disabled by default.
 
-**API change** — `SigningKey::to_bytes`, `AdaptorSecret::to_bytes` and
-private `Node::to_private` now return `SecretBytes<N>`. Update explicit
-`zeroize::Zeroizing<[u8; N]>` annotations. The new wrapper dereferences
-to the same byte array and wipes its buffer on drop. Wire formats are unchanged.
+## Apple M4 Pro Performance
 
-The separate [draft 4 fastp experiment](interop/fastp/README.md) runs with
-`no_std`, without an allocator or RustCrypto. It signs and verifies Schnorr
-messages, derives private and public HD nodes, checks public children,
-runs MuSig2 sessions and supports checked adaptor signatures.
+Apples-to-apples comparison on Apple M4 Pro (`arm64`, macOS, `rustc 1.99.0`
+vs Apple Clang `21.0.0 -O3`, best of 7 rounds × 40 × 64 distinct keys,
+microseconds per signature; lower is better). See [BENCHMARKS.md](BENCHMARKS.md)
+for full methodology, medians, and Criterion numbers.
 
-## What works
+| Operation (µs/sig) | C `libsecp256k1` (BIP 340) | RustCrypto `p521` `0.14` | C `libsecp521r1` (`56913fb`) | Rust `secp521r1` (portable) | **Rust `secp521r1` (`asm`)** |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Key parse (single) | 2.10 | 9.03 | 6.50 | 5.43 | **5.43** |
+| Verify (cached key) | 12.67 | 316.62 | 57.22 | 57.53 | **40.27** |
+| Parse + verify | 14.82 | ~325.6 | 64.19 | 63.42 | **45.90** *(3.10×)* |
+| Verify (`Verifier` prepared) | — | — | — | 20.53 | **15.90** *(1.25×)* |
+| Sign + self-verify | 8.74\* | >390 | 88.64 | 93.80 | **55.43** |
+| Sign (prepared self-verify) | — | — | — | 65.57 | **39.17** |
+| Batch-64 distinct (cached) | — | — | 34.06 | 26.22 | **20.65** |
+| Batch-64 distinct (parse+verify) | 14.82\* | — | 40.59 | 31.87 | **25.23** *(1.70×)* |
+| Batch-64 same-key (cached) | — | — | — | 15.57 | **12.41** *(0.98×)* |
 
-| Protocol | Rust API | Reference check |
-| --- | --- | --- |
-| Keys | `SigningKey::generate`, `PublicKey::from_bytes`, `from_compressed` | Packed and compressed SEC1 round trips, malformed headers and scalar bounds |
-| Schnorr | `SigningKey::sign`, `PublicKey::verify` | Odd-Y key and exact 132- or 131-byte signature |
-| Batch verification | `batch::verify` | Mixed Schnorr and MuSig2 signatures, malformed inputs and invalid weights |
-| Adaptor signatures | `SigningKey::pre_sign`, `PreSignature::adapt`, `extract` | Both commitment parities, completed signature and recovered secret |
-| HD derivation | `Extended::master`, `child`, `neuter`, `Node` | Keys and chain codes along `m/7'/42/17`, watch-only derivation and provisional binary envelopes |
-| MuSig2 | `Roster::new`, `sorted`, `start`, `Session::sign`, `verify_share`, `combine` | Ordered and sorted rosters, both nonce pairs, both shares and final signature |
+\*`libsecp256k1` sign omits self-verify; `libsecp256k1` row for Batch-64 shows
+single BIP 340 parse+verify (`14.82 µs`) as the reference baseline.
 
-## Choose a draft
-
-The [Delving Bitcoin proposal](https://delvingbitcoin.org/t/3723) adapts
-BIP 340, BIP 32 and BIP 327. Select the draft **before deriving a key**.
-The crate root keeps the draft 4 API. All three modules can coexist in
-one process and use distinct key, roster and session types.
-
-| Rust module | Go and Lean pin | Scalar draws | Challenge | Final signature |
-| --- | --- | --- | --- | --- |
-| `v4` (default) | [`e364d0e`](https://github.com/Roasbeef/libp521/tree/e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14) | All 528 bits | Full scalar | 132 bytes |
-| `v5` | [`53f9847`](https://github.com/Roasbeef/libp521/tree/53f98476a83cc1d8c08920dbde0baa3b359eefb0) | All 528 bits | 256 bits | 131 bytes |
-| `v6` | [`a19d6d2`](https://github.com/Roasbeef/libp521/tree/a19d6d29309f57b46885c9ead8d6605faef9c403) | Low 521 bits | 256 bits | 131 bytes |
-
-Each draft binds its domain to every SHAKE256 request. Back up the draft
-alongside the seed. The same seed yields three different wallets. A packed
-point preserves Y parity in 66 bytes and carries no draft identifier.
-Never retry verification under a different draft.
-
-## Try it
-
-```rust
-use p521_bitcoin::v5::hd::{Extended, HARDENED};
-
-fn main() -> Result<(), p521_bitcoin::Error> {
-    let master = Extended::master(&[42; 64])?;
-    let account = master.child(HARDENED + 7)?;
-    let watch = account.neuter().child(42)?;
-    let signer = account.child(42)?.key;
-    let message = b"packed P-521";
-    let signature = signer.sign(message, &[0; 32])?; // fixed test input
-    assert_eq!(signature.len(), 131);
-    watch.key.verify(message, &signature)
-}
-```
-
-Run `cargo test --locked --release` with stable Rust. See
-[the integration tests](tests/interop.rs) for a complete three-party round.
-
-## Reusing a key
-
-A signing key derives its public point on first use and keeps it for later
-calls. For repeated signatures or verification under one key, opt into
-a larger table of public multiples.
+## Quick start (`std`)
 
 ```rust
-use p521_bitcoin::v4::SigningKey;
+use secp521r1::{PublicKey, SecretKey, batch};
 
-fn main() -> Result<(), p521_bitcoin::Error> {
-    let key = SigningKey::from_bytes(&[1; 66])?;
-    let verifier = key.prepare_verifier();
-    for msg in [b"first".as_slice(), b"second"] {
-        let sig = key.sign(msg, &[0; 32])?; // synthetic inputs only
-        verifier.verify(msg, &sig)?;
-    }
-    Ok(())
-}
+let sk = SecretKey::generate()?;
+let pk = sk.public_key();
+let msg = b"hello secp521r1";
+
+// Sign with fresh OS auxiliary randomness (default xSHA256) and self-verify.
+let sig = sk.sign(msg)?;
+pk.verify(msg, &sig)?;
+
+// Prepare a reusable verifier for keys checked repeatedly (~220 KiB table).
+let verifier = pk.prepare_verifier();
+verifier.verify(msg, &sig)?;
+
+// Batch-verify multiple signatures with 128-bit ChaCha20 randomizers.
+batch::verify(&[batch::Item {
+    key: pk,
+    message: msg,
+    signature: &sig,
+}])?;
+
+// Wire encodings (66-byte typed public key, 131-byte signature).
+let pk_bytes: [u8; 66] = pk.to_bytes();
+let sig_bytes: [u8; 131] = sig.to_bytes();
+assert_eq!(PublicKey::from_bytes(&pk_bytes)?, pk);
+# Ok::<(), secp521r1::Error>(())
 ```
 
-`SigningKey::prepare_verifier` also accelerates Schnorr and adaptor signing
-self-checks. A verifier without the secret key can call
-`PublicKey::prepare_verifier`. For repeated MuSig2 combinations, call
-`Roster::prepare_verifier` after applying tweaks. The table costs about
-5.8 KiB per prepared key on every draft. For a single signature use
-`PublicKey::verify` directly. See [setup costs and timings](BENCHMARKS.md).
+## `no_std` usage (zero heap allocation)
 
-## Protocol boundaries
+Disable default features (`default-features = false`; optionally add `asm` for
+AArch64/x86-64 assembly) and provide caller-owned table buffers:
 
-MuSig2 supports ordered additive tweaks and three nonce modes. Start with
-`Roster::start` for a known 32-byte message, `Roster::preprocess` for a known
-roster or `Reservation::new` before the roster is available. Each draws fresh
-OS randomness. Claiming and signing consume their inputs even on failure.
-Check the roster, tweaks, aggregate key and message before signing. Send
-nonce pairs and shares in the order returned by `Roster::signing_keys`.
+```rust
+use secp521r1::{BASE_WORDS, BaseContext, EXTEND_WORDS, SecretKey, Work};
 
-Use `batch::verify` only on public inputs. Multi-signature batches use fresh
-random weights and probabilistic verification. Adaptor completion reveals
-the dedicated adaptor secret to anyone holding both signatures. Use
-`hd::Node` for the provisional 146-byte private or public envelope. It has
-no checksum, network identifier or authentication.
+let mut base_words = [0u64; BASE_WORDS];
+let mut extend_words = [0u64; EXTEND_WORDS];
+let mut work = Work::new(); // ~70 KiB; prefer static or Box
 
-Drafts 5 and 6 pack the response high bit into the commitment header.
-The challenge always uses the original 66-byte commitment. MuSig2 nonce
-pairs and adaptor pre-signatures remain 132 bytes. Draft 4 has an optional
-[`CompactSignature`](src/compact.rs) transport by explicit agreement.
-Repacking cannot convert signatures between drafts.
+let base = BaseContext::new(&mut base_words, &mut work)?;
+let ctx = base.extend(&mut extend_words, &mut work)?;
 
-## Bitcoin experiments
+let sk = SecretKey::from_scalar_bytes(&[1u8; 66])?;
+let pk = ctx.public_key(&mut work, &sk);
+let sig = ctx.sign(&mut work, &sk, b"no_std", &[0u8; 32])?;
+ctx.verify(&mut work, &pk, b"no_std", &sig)?;
+# Ok::<(), secp521r1::Error>(())
+```
 
-[SHRINCSnet PR #120](https://github.com/shrincsnet/bitcoin-dev/pull/120)
-proposes a packed draft 4 verifier. The [Schnorr tests](tests/shrincsnet.rs)
-check its published positive and negative cases. CI also [replays 49
-transactions](tests/tapscript.rs) and [mines Rust-signed spends](tests/tapscript/regtest.rs)
-on an isolated node built from the pinned PR. See the
-[regtest instructions](CONTRIBUTING.md#shrincsnet-regtest).
+## Feature flags
 
-The existing
-[BDK prototype](https://github.com/shrincsnet/bdk-dev/blob/feat/p2mr/crates/p521/src/lib.rs)
-uses a separate x-only scheme with tagged SHA-512. This standalone crate
-keeps transaction hashing, script checks and node interaction in tests.
-See the [compatibility review](REVIEW.md) for scope and assumptions.
+| Feature | Default | Dependencies added | Description |
+| --- | :---: | --- | --- |
+| `std` | yes | `getrandom` | Global lazy context, TLS scratch space, `SecretKey::generate`, `SecretKey::sign` |
+| `asm` | yes | *(none)* | AArch64 NEON/SVE2 and x86-64 MULX/AVX2/AVX-512 IFMA assembly in `fastp` |
+| `alloc` | via `std` | *(none)* | Heap-allocated [`Verifier`] and unbounded `batch::verify` / `batch::verify_encoded` |
+| `fixed-x18` | no | *(none)* | Reserve AArch64 `x18` register (`-Zfixed-x18` / shadow call stacks) |
+| `cshake` | no | `tiny-keccak` | Optional `cSHAKE128` and block-padded `SHAKE128` signing cXOFs per BIP |
+| `adaptor` | no | *(none)* | Experimental Schnorr adaptor signatures (`xSHA256`, 132B pre-sigs -> 131B sigs) |
+| `musig2` | no | `alloc`, `tiny-keccak` | Experimental ordered MuSig2 multi-signatures (non-standardized) |
+| `hd` | no | `tiny-keccak` | Experimental HD key derivation and 146B envelopes (non-standardized) |
+| `experimental` | no | `adaptor`, `musig2`, `hd` | Umbrella feature enabling all three experimental modules |
 
-## Reproduce the checks
+## Wire format summary (`bip-schnorr-secp521r1`)
 
-- [Rust and Go](tests/go.rs) derive the same keys and signatures in 33 cases per draft,
-  then cosign over a local pipe with independent OS randomness.
-- [Differential tests](tests/differential.rs) compare 99 deterministic wallet
-  paths and run 36 mixed fastp and RustCrypto MuSig2 sessions across the drafts.
-- [Lean](lean/README.md) checks selected protocol and arithmetic models,
-  including [fastp draw reduction and weighted sums](lean/FastpBackend.lean).
-  The reference checks cover [Montgomery arithmetic](lean/README.md#montgomery-conversion)
-  and [scalar inversion](lean/README.md#scalar-inversion).
-  The [inversion theorem](lean/Prime.lean) uses the certified prime order
-  to prove that the word model rejects zero and inverts every other
-  canonical scalar. Kani checks [wire conversions](verify/wire.rs) and [scalar operations](verify/scalar.rs)
-  in the locked 64-bit RustCrypto reference. Separate [fastp harnesses](interop/fastp/src/proofs.rs)
-  cover selected byte operations, including the scalar parser shared with this crate.
-- [Arithmetic traces](lean/README.md#arithmetic-traces) compare each
-  Montgomery row and SafeGCD batch with Lean on synthetic inputs.
-- [Secret-flow checks](SECURITY.md#secret-dependent-control-flow) exercise
-  an instrumented release build on Linux. Timing safety remains open.
-- [Rust and C](interop/c) compare draft 4 signatures and HD envelopes
-  and verify each other's two-party MuSig2 signatures.
-- [Benchmarks](BENCHMARKS.md) compare Roasbeef's Go, Rearden's C and
-  both ordinary and prepared Rust wallet calls on the same draft 4 inputs.
+Header byte bits: `000 [has_s:4] [has_p:3] [s_520:2] [y_0:1] [x_520:0]`
 
-See [the setup instructions](CONTRIBUTING.md) for the pinned Go checkouts,
-Lean toolchain and local commands.
+| Object | Size | Header range | Notes |
+| --- | ---: | --- | --- |
+| Public key | 66 B | `0x08..=0x0B` | `x = 0` is valid (`0x08\|\|0^65`, `0x0A\|\|0^65`); `0x00^66` is invalid |
+| Secret key | 66 B | `0x10`, `0x14` | `1 <= d < n`; raw 66 B scalar is used inside `t = d XOR mask` |
+| Signature | 131 B | `0x18..=0x1F` | `h \|\| x(R)[1..66] \|\| s[1..66]`; `R` header is `h & 0x0B`, `0 <= s < n` |
 
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](./LICENSE)
+## Testing & Verification
+
+- Official `bip-schnorr-secp521r1` vectors: all **103** Schnorr vectors
+  (`xSHA256`, `cSHAKE128`, `SHAKE128`, invalid secret keys, invalid
+  signatures, `k = 0 / x = 0`) and all **13** point edge-case vectors.
+- Cross-verified byte-for-byte against C [`rbitcoin-org/libsecp521r1`](https://github.com/rbitcoin-org/libsecp521r1)
+  (`56913fb391`) across `xSHA256`, `cSHAKE128`, `SHAKE128`, single, and
+  `Batch-64` verification.
+- Opt-in `experimental` modules (`adaptor`, `musig2`, `hd`) verified
+  byte-for-byte against Go [`Roasbeef/libp521`](https://github.com/Roasbeef/libp521)
+  (`47c384f558`) test fixtures.
+
+See [SECURITY.md](SECURITY.md), [BENCHMARKS.md](BENCHMARKS.md), and
+[CONTRIBUTING.md](CONTRIBUTING.md) for security boundaries, secret-flow
+checks, and reproduction steps.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
