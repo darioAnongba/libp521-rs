@@ -69,13 +69,13 @@ convention); medians are shown in the second table below. Ratios and equivalent
 2. **8-column prepared dual comb (`verify_prepared_short`):**
    `PublicKey::prepare_verifier` builds a `~220 KiB` `PUBLIC` comb for `P`
    (~370 µs one-time setup). Repeated verification computes `s*G - e*P` in
-   **8 doublings total** (`15.90 µs`), paying back setup in ~15 verifications.
+   **8 doublings total** (`15.89 µs`), paying back setup in ~15 verifications.
 3. **Scalar 9×58 single-point decompression vs 16-point SIMD batch decompression:**
    On Apple Silicon NEON (`Neon521`), 2-lane vector squaring has higher
    single-element latency than scalar 64-bit `u128` 9×58 squaring (`10.3 µs`
    vs `5.43 µs` for a single 519-squaring root), whereas 16-point batch
    decompression fills the SIMD lanes and drops amortized parsing to
-   `4.58 µs/key` (`25.23 - 20.65 µs`). Using the scalar 9×58 field for single
+   `4.48 µs/key` (`23.61 - 19.13 µs`). Using the scalar 9×58 field for single
    `PublicKey::from_bytes` and `fastp`'s 16-point batch lift for
    `batch::verify_encoded` gets the fastest path in both regimes.
 4. **5-band short-challenge batch verification (`check_claims_short`):**
