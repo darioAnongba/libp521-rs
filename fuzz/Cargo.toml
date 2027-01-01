@@ -1,0 +1,28 @@
+[package]
+name = "secp521r1-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+secp521r1 = { path = "..", features = ["cshake", "experimental"] }
+
+[[bin]]
+name = "parse_and_verify"
+path = "fuzz_targets/parse_and_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "batch_verify"
+path = "fuzz_targets/batch_verify.rs"
+test = false
+doc = false
+bench = false
