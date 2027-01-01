@@ -98,12 +98,17 @@ fn test_experimental() {
     let msg = [9u8; 32];
     let aux = private([7u8; 32]);
 
-    // Adaptor pre-sign, adapt, extract.
+    // Adaptor pre-sign, verify, adapt (wrong & right secret), extract.
     let mut dedicated = [0u8; 66];
     dedicated[65] = 7;
     let t = AdaptorSecret::from_scalar_bytes(&private(dedicated)).unwrap();
     let pre = sk.pre_sign(&msg, t.point(), &aux).unwrap();
     check_presignature(&pre.to_bytes());
+    pre.verify(pk, &msg, t.point()).unwrap();
+    let mut wrong_bytes = [0u8; 66];
+    wrong_bytes[65] = 9;
+    let wrong = AdaptorSecret::from_scalar_bytes(&private(wrong_bytes)).unwrap();
+    assert!(pre.adapt(pk, &msg, t.point(), &wrong).is_err());
     let completed = pre.adapt(pk, &msg, t.point(), &t).unwrap();
     check_signature(&completed);
     let recovered = pre.extract(pk, &msg, t.point(), &completed).unwrap();

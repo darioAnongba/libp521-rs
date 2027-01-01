@@ -71,11 +71,14 @@ pub(crate) fn encode_secret(raw: &[u8; 66]) -> [u8; 66] {
 pub(crate) fn decode_secret(bytes: &[u8; 66]) -> Result<[u8; 66]> {
     let h = bytes[0];
     // Header must have bit 4 set, bits 7..5, 3, 1, 0 clear -> h & !0x04 == 0x10.
-    let header_ok = (h & !0x04) == 0x10;
+    // Force bitwise evaluation before combining so LLVM cannot short-circuit on
+    // the secret header byte prior to declassifying the combined validity bit.
+    let header_ok = u8::from(core::hint::black_box(h & !0x04) == 0x10);
     let mut raw = [0u8; 66];
     raw[0] = (h >> 2) & 1;
     raw[1..].copy_from_slice(&bytes[1..]);
-    let valid = header_ok & valid_secret(&raw);
+    let scalar_ok = u8::from(valid_secret(&raw));
+    let valid = (core::hint::black_box(header_ok) & core::hint::black_box(scalar_ok)) != 0;
     #[cfg(secp521r1_ct)]
     let valid = ct_probe::public(valid);
     if !valid {
@@ -106,7 +109,9 @@ pub(crate) struct DecodedSig {
 /// Validate a 131-byte signature header (`0x18..=0x1F`), `x(R) < p`, and `0 <= s < n`.
 pub(crate) fn decode_signature(sig: &[u8; 131]) -> Result<DecodedSig> {
     let h = sig[0];
-    let header_ok = (h & !0x07) == 0x18;
+    // Keep the bitmask explicit so LLVM cannot turn `(h & !0x07) == 0x18` into
+    // an arithmetic range check that carries `s_520` (bit 2) into upper bits.
+    let header_ok = core::hint::black_box(h & !0x07) == 0x18;
     if !header_ok {
         return Err(Error::Signature);
     }

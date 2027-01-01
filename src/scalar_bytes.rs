@@ -51,7 +51,9 @@ pub(crate) fn canonical_scalar(x: &[u8; 66]) -> bool {
 /// Return `true` iff `0 < x < n`. Constant-time in `x`.
 pub(crate) fn valid_secret(x: &[u8; 66]) -> bool {
     let any = x.iter().fold(0u8, |v, &b| v | b);
-    (any != 0) & canonical_scalar(x)
+    let nonzero = u8::from(any != 0);
+    let below_n = u8::from(canonical_scalar(x));
+    (core::hint::black_box(nonzero) & core::hint::black_box(below_n)) != 0
 }
 
 /// Return `true` iff `x < p = 2^521 - 1`.

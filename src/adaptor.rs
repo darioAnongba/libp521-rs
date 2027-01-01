@@ -255,6 +255,10 @@ impl Context<'_> {
     }
 
     /// Verify a [`PreSignature`] in a caller-owned context.
+    ///
+    /// Keeps `pre.z` on the constant-time fixed-base path so pre-signatures
+    /// held privately prior to settlement do not leak via timing or cache side
+    /// channels.
     pub fn verify_pre_signature(
         &self,
         work: &mut Work,
@@ -270,15 +274,8 @@ impl Context<'_> {
             .add_points(work, Some(pre.r.point()), adaptor.negated().point())?
             .ok_or(Error::Verification)?;
         let e32 = hash::challenge(&pre.r.to_bytes(), &key.to_bytes(), msg);
-        let base_y_odd = (base.0[1][65] & 1) == 1;
-        self.verify_short(
-            work,
-            &key.point(),
-            &base.0[0],
-            base_y_odd,
-            &pre.z.to_bytes(),
-            &e32,
-        )
+        let rhs = self.rhs_short(work, &key.point(), &base, &e32)?;
+        self.equation(work, pre.z, rhs)
     }
 
     /// Complete a [`PreSignature`] into a standard 131-byte [`Signature`].
@@ -321,9 +318,12 @@ impl Context<'_> {
             return Err(Error::Verification);
         }
         self.verify_pre_signature(work, key, msg, adaptor, pre)?;
-        self.verify(work, &key, msg, signature)?;
 
         let s = Scalar::parse(&dec.s_raw)?;
+        let e32 = hash::challenge(&dec.r_typed, &key.to_bytes(), msg);
+        let rhs = self.rhs_short(work, &key.point(), &pre.r.point(), &e32)?;
+        self.equation(work, s, rhs)?;
+
         let t = s.sub_in(self, pre.z);
         let secret = AdaptorSecret(SecretKey::from_scalar_bytes(&t.to_bytes())?);
         self.equation(work, secret.0.scalar(), Some(adaptor.point()))?;
