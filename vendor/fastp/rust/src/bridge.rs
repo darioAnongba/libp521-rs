@@ -3,9 +3,9 @@
 // extend to this file.
 
 /// Words required for compiled Schnorr verification programs.
-pub const SCHNORR_WORDS: usize = 1024;
+pub const SCHNORR_WORDS: usize = 1536;
 
-numbers!(usize, 0; S_ONCE43 S_VERIFY43 S_VERIFY43_SUM S_ONCE43_KEY S_PREPARED_BOTH S_PREPARED_BOTH_SUM S_ADD_AFFINE S_Y_PARITY S_PROGRAMS);
+numbers!(usize, 0; S_ONCE43 S_VERIFY43 S_VERIFY43_SUM S_ONCE43_KEY S_PREPARED_BOTH S_PREPARED_BOTH_SUM S_ADD_AFFINE S_Y_PARITY S_GEN_MUL S_GEN_MUL_SUM S_ADD_SECOND S_PROGRAMS);
 
 /// Compiled P-521 Schnorr verification programs bound to a [Curve] field layout.
 pub struct Schnorr<'a> {
@@ -123,7 +123,24 @@ impl Program {
         self.get(T1, SECOND.elem(1));
         self.emit(END, 0, 0, 0, 0);
 
-        start[S_PROGRAMS] = self.save(words, start[S_Y_PARITY]);
+        // 6. Compute [2*T1]G using ALONE (8-column PUBLIC comb of G, 8 doublings).
+        //    Moves the projective result into RESULT and reads F^2 into T3.
+        start[S_GEN_MUL] = self.save(words, start[S_Y_PARITY]);
+        self.begin();
+        start[S_GEN_MUL_SUM] =
+            start[S_GEN_MUL] + self.sum(alone, [T1; 2], SECOND, true, alone, false);
+        self.mov(RESULT.slice(0, 4), SECOND.slice(0, 4));
+        self.get(T3, RESULT.elem(2));
+        self.emit(END, 0, 0, 0, 0);
+
+        // 7. Add affine point (SECOND.elem(0)=x, SECOND.elem(1)=y) to RESULT.
+        start[S_ADD_SECOND] = self.save(words, start[S_GEN_MUL]);
+        self.add(SECOND.elem(1), SECOND.elem(1), SECOND.elem(1));
+        self.mov(SECOND.slice(2, 4), UNITY);
+        self.join_points();
+        self.emit(END, 0, 0, 0, 0);
+
+        start[S_PROGRAMS] = self.save(words, start[S_ADD_SECOND]);
         (start, made43)
     }
 }
@@ -630,5 +647,304 @@ impl Schnorr<'_> {
             return extra.public_rhs(w, &key.1, r, &e66);
         }
         extra.affine_result(w).map(Some)
+    }
+
+    /// Compute `[k]G` in affine coordinates using the 8-column `PUBLIC` comb of `G`.
+    /// Returns `Ok(None)` if the incomplete addition hits `F == 0`.
+    fn gen_mul_public(
+        &self,
+        extra: &Extra<'_, 66>,
+        w: &mut Work,
+        k: &Words,
+    ) -> Result<Option<Point<66>>, Error> {
+        let c = extra.of;
+        let m = c.c.memory_for_tables(&mut w.p);
+        let half = c.times(k, &m.slot(HALF));
+        m.set_slot(T1, half);
+        self.step(c, S_GEN_MUL, m, &[]);
+        pick(&c.c.field, m, &c.c.shapes[ALONE], (c.public, c.public));
+        self.step(c, S_GEN_MUL_SUM, m, &[]);
+        if is_zero(&m.slot(T3)) {
+            return Ok(None);
+        }
+        extra.affine_result(w).map(Some)
+    }
+
+    /// Batch-verify `bip-schnorr-secp521r1` claims (256-bit challenges `h < 2^256`)
+    /// using positive odd 129-bit weights `w_i = 2*t_i + 1` and a 5-band (440-bit)
+    /// multi-scalar comb.
+    ///
+    /// Compared to generic 6-band `Extra::check_claims`, computing `[k_G]G` once
+    /// via the 8-column fixed-base comb of `G` and keeping `2 * sum(w_i * e_i) < 2^393`
+    /// eliminates Band 5 (bits 440..527) across every key row and skips VM-based
+    /// `RANGE`/`WEIGH`/`SIGNS` passes. Falls back to `Extra::check_claims` if any
+    /// claim has `h >= 2^256`, or `one_by_one` on any exceptional point collision.
+    pub fn check_claims_short(
+        &self,
+        extra: &Extra<'_, 66>,
+        w: &mut Work,
+        room: &mut [u64],
+        claims: &[Claim<66>],
+        random: &[[u8; 16]],
+    ) -> Result<(), Error> {
+        check(room.len() >= ROOM_WORDS)?;
+        check(random.len() == claims.len())?;
+        if claims.is_empty() {
+            return Ok(());
+        }
+        // Only handle 256-bit challenges; delegate wider challenges to generic check_claims.
+        if claims.iter().any(|cl| cl.h[..34] != [0u8; 34]) {
+            return extra.check_claims(w, room, claims, random);
+        }
+        self.short_groups(extra, w, room, claims, random, [0, claims.len().div_ceil(GROUP)])
+    }
+
+    fn short_groups(
+        &self,
+        extra: &Extra<'_, 66>,
+        w: &mut Work,
+        room: &mut [u64],
+        claims: &[Claim<66>],
+        random: &[[u8; 16]],
+        [from, to]: [usize; 2],
+    ) -> Result<(), Error> {
+        if to - from > 1 {
+            self.short_groups(extra, w, room, claims, random, [from, from + (to - from) / 2])?;
+            return self.short_groups(extra, w, room, claims, random, [from + (to - from) / 2, to]);
+        }
+        let (at, end) = (group_at(claims.len(), from), group_at(claims.len(), to));
+        let outcome = self.short_group(extra, w, room, &claims[at..end], &random[at..end]);
+        if outcome == Unknown {
+            return extra.one_by_one(w, &claims[at..end]);
+        }
+        check(outcome == Same)
+    }
+
+    fn short_group(
+        &self,
+        extra: &Extra<'_, 66>,
+        w: &mut Work,
+        tables: &mut [u64],
+        claims: &[Claim<66>],
+        random: &[[u8; 16]],
+    ) -> Outcome {
+        const SHORT_BANDS: usize = 5; // 5 * 88 = 440 bits > 392-bit max sum(w_i * e_i)
+        let count = claims.len();
+        let c = extra.of;
+        let p_mod = number(&c.c.constants, SLOT * P);
+        let n_mod = number(&c.c.constants, SLOT * N);
+        let rr = number(&c.c.constants, SLOT * RR);
+
+        // 1. Validate ranges, deduplicate keys, and accumulate H_j = sum(w_i * e_i)
+        //    and s_acc = sum(w_i * s_i * R^-1) mod n in native integer arithmetic.
+        let mut keys = 0usize;
+        let mut first = [0usize; GROUP];
+        let mut h_acc = [[0u64; 7]; GROUP];
+        let mut s_acc = [0u64; 9];
+
+        for i in 0..count {
+            let cl = &claims[i];
+            let s_words = from_bytes(&cl.s);
+            if !below(&from_bytes(&cl.key.0[0]), &p_mod)
+                || !below(&from_bytes(&cl.key.0[1]), &p_mod)
+                || !below(&from_bytes(&cl.r.0[0]), &p_mod)
+                || !below(&from_bytes(&cl.r.0[1]), &p_mod)
+                || !below(&s_words, &n_mod)
+            {
+                return Different;
+            }
+            let mut j = 0;
+            while j < keys && claims[first[j]].key != cl.key {
+                j += 1;
+            }
+            if j == keys {
+                first[j] = i;
+                keys += 1;
+            }
+
+            // Positive odd weight w_i = 2 * t_i + 1 in [1, 2^129 - 1].
+            let t = u128::from_be_bytes(random[i]);
+            let w_limbs = [((t as u64) << 1) | 1, (t >> 63) as u64, (t >> 127) as u64];
+
+            // Exact unsigned H_j += w_i * e_i (3 x 4 limbs into 7 limbs, max < 2^392).
+            let e_be: &[u8; 32] = cl.h[34..].try_into().unwrap();
+            let e_w = words_from_be32(e_be);
+            for a in 0..3 {
+                let wa = w_limbs[a] as u128;
+                let mut carry = 0u128;
+                for b in 0..4 {
+                    let prod = wa * (e_w[b] as u128) + (h_acc[j][a + b] as u128) + carry;
+                    h_acc[j][a + b] = prod as u64;
+                    carry = prod >> 64;
+                }
+                let mut idx = a + 4;
+                while carry != 0 {
+                    let sum = (h_acc[j][idx] as u128) + carry;
+                    h_acc[j][idx] = sum as u64;
+                    carry = sum >> 64;
+                    idx += 1;
+                }
+            }
+
+            // Accumulate s_acc += s_i * w_i * R^-1 mod n.
+            let mut w_words = [0u64; 9];
+            w_words[0] = w_limbs[0];
+            w_words[1] = w_limbs[1];
+            w_words[2] = w_limbs[2];
+            let prod = c.times(&s_words, &w_words);
+            s_acc = plus(&s_acc, &prod, &n_mod);
+        }
+
+        // k_G = (2 * sum(w_i * s_i) + 2^441) mod n (compensating for start = 2*G doubled 440 times).
+        let sum_ws = c.times(&s_acc, &rr);
+        let two_sum_ws = plus(&sum_ws, &sum_ws, &n_mod);
+        let k_g = plus(&two_sum_ws, &power(441), &n_mod);
+        if is_zero(&k_g) {
+            return Unknown;
+        }
+
+        // 2. Compute affine Q_G = [k_G]G via the 8-column PUBLIC comb of G.
+        let q_g = match self.gen_mul_public(extra, w, &k_g) {
+            Ok(Some(pt)) => pt.words(),
+            _ => return Unknown,
+        };
+
+        // 3. Encode signed-digit bit arrays for 5 bands (keys) and 2 bands (R points).
+        //    Each tooth contributes (2*val - 1)*T from the comb plus +1*T from tables[r][63].
+        let rows = keys.div_ceil(7);
+        let r_rows = count.div_ceil(7);
+        let all = rows + r_rows;
+        let mut signs = [[0u8; 66]; 2 * (GROUP + 1)];
+
+        for j in 0..7 * rows {
+            if j < keys && h_acc[j] != [0u64; 7] {
+                let mut hm1 = h_acc[j];
+                // Subtract 1 from nonzero 448-bit unsigned integer.
+                for limb in &mut hm1 {
+                    let (v, borrow) = limb.overflowing_sub(1);
+                    *limb = v;
+                    if !borrow {
+                        break;
+                    }
+                }
+                // Write 54 big-endian bytes of hm1 (< 2^392) into signs[j][12..66], bit 439 = 1.
+                signs[j][11] = 0x80;
+                for byte_idx in 0..54 {
+                    let limb = byte_idx / 8;
+                    let shift = (byte_idx % 8) * 8;
+                    signs[j][65 - byte_idx] = (hm1[limb] >> shift) as u8;
+                }
+            } else {
+                // Spare tooth or zero challenge sum: bits = 2^439 - 1 -> -1 + 1 = 0.
+                signs[j][11] = 0x7f;
+                signs[j][12..66].fill(0xff);
+            }
+        }
+
+        for i in 0..7 * r_rows {
+            let slot = 7 * rows + i;
+            if i < count {
+                let t = u128::from_be_bytes(random[i]);
+                // bits = 2^175 + 2*t -> comb gives (4*t + 1) = (2*w_i - 1); +1 gives 2*w_i.
+                signs[slot][44] = 0x80;
+                signs[slot][49] = (t >> 127) as u8;
+                signs[slot][50..66].copy_from_slice(&(t << 1).to_be_bytes());
+            } else {
+                // Spare tooth: bits = 2^175 - 1 -> -1 + 1 = 0.
+                signs[slot][44] = 0x7f;
+                signs[slot][45..66].fill(0xff);
+            }
+        }
+
+        // 4. Build 64-entry tables for all key and R rows (HEADS also checks every tooth on-curve).
+        let f = &extra.plan.f;
+        let g = side(f);
+        let m = c.c.memory(&mut w.p);
+        let wide = !m.0[PACE] & widened(m);
+        m.0[PACE] |= wide;
+        extra.step(OPEN, m, &[]);
+
+        let tooth_point = |idx: usize| -> Point<66> {
+            if idx < keys {
+                claims[first[idx]].key
+            } else if idx >= 7 * rows && idx - 7 * rows < count {
+                claims[idx - 7 * rows].r
+            } else {
+                spare(idx % 7 + 1).r
+            }
+        };
+
+        for block in 0..all.div_ceil(g) {
+            let i = g * block;
+            let n_tables = g.min(all - i);
+            let mut bytes = [[0u8; APART]; 4 * 7 * 2];
+            for j in 0..7 * g {
+                let pt = tooth_point(7 * i + j);
+                bytes[2 * j][..66].copy_from_slice(&pt.0[0]);
+                bytes[2 * j + 1][..66].copy_from_slice(&pt.0[1]);
+            }
+            m.set_slot(T3, extra.plan.b);
+            extra.call(HEADS, m, &[], (bytes.as_flattened(), &[]), &mut []);
+            for j in 0..(ENTRIES * n_tables).div_ceil(band(f)) {
+                let n = band(f).min(ENTRIES * g - band(f) * j);
+                extra.step(TABLES + j, m, &[]);
+                f.table(
+                    m,
+                    part(f, SUM_X, n),
+                    part(f, SUM_Y, n),
+                    tables,
+                    ENTRIES * i + band(f) * j,
+                    0,
+                    false,
+                );
+            }
+        }
+
+        // 5. Run 5 bands (below = 4..0) starting from RESULT = 2*G.
+        let kept = &c.c.shapes[PUBLIC];
+        let start = &c.public[kept.at[kept.count]..];
+        m.0[DIGITS_AT] = 0;
+        f.pick(m, RESULT.elem(0), RESULT.elem(1), start, 1, 0);
+        for j in 0..SHORT_BANDS {
+            let below = SHORT_BANDS - 1 - j;
+            for i in 0..if below < WEIGHT_BANDS { all } else { rows } {
+                extra.plan.columns(extra.programs, m, tables, &signs, i, band(f) / 8 * below);
+                if i > 0 {
+                    extra.step(ROW, m, &[]);
+                }
+            }
+            m.0[PACE] ^= wide;
+            extra.step(JOIN, m, &[]);
+            m.0[PACE] ^= wide;
+        }
+        m.0[PACE] ^= wide;
+        extra.step(CLOSE, m, &[]);
+
+        if !is_zero(&m.slot(T0)) {
+            return Different;
+        }
+        if is_zero(&m.slot(T1)) {
+            return Unknown;
+        }
+
+        // 6. Add the +1 residual (entry 63 = +T6+T5+T4+T3+T2+T1+T0) for every row.
+        m.0[DIGITS_AT] = 0;
+        for r in 0..all {
+            f.pick(
+                m,
+                SECOND.elem(0),
+                SECOND.elem(1),
+                &tables[(r * ENTRIES + 63) * f.entry..],
+                1,
+                0,
+            );
+            self.step(c, S_ADD_SECOND, m, &[]);
+            if is_zero(&m.slot(T3)) {
+                return Unknown;
+            }
+        }
+
+        // 7. Compare RESULT against Q_G = [k_G]G.
+        extra.equal_to(m, q_g)
     }
 }

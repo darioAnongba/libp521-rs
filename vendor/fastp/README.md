@@ -12,7 +12,8 @@ Local additions to the upstream pin:
   re-exports of `Schnorr` and `SCHNORR_WORDS` in `rust/src/lib.rs`.
 - `rust/src/bridge.rs`, which adds 256-bit-challenge 43-column Schnorr
   verification (`verify_short`, `rhs_short`), 8-column prepared verification
-  (`verify_prepared_short`, `rhs_prepared_short`), scalar 9×58 single-point
+  (`verify_prepared_short`, `rhs_prepared_short`), 5-band short-challenge
+  batch verification (`check_claims_short`), scalar 9×58 single-point
   decompression (`decompress_one`), and public point/tweak/scalar helpers.
 
 Upstream proof claims do not extend to `bridge.rs`.
