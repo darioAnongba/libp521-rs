@@ -1,8 +1,8 @@
 # Benchmarks
 
-All measurements below were collected locally on the same machine under matching
-optimization flags. Treat timings as single-host observations, not guarantees on
-other microarchitectures.
+Each table below was collected on a single host under matching optimization
+flags. Treat timings as per-host observations, not guarantees on other
+microarchitectures.
 
 ## Apple M4 Pro head-to-head (`bip-schnorr-secp521r1`)
 
@@ -54,6 +54,34 @@ convention); medians are shown in the second table below. Ratios and equivalent
 | Batch-64 distinct (cached) | 24.36 | 24.55 | 19.13 | 19.35 |
 | Batch-64 distinct (parse+verify) | 29.88 | 30.18 | 23.61 | 23.98 |
 | Batch-64 same-key (cached) | 15.10 | 15.25 | 11.96 | 12.22 |
+
+## Linux x86-64 Criterion benchmarks (`ubuntu-24.04`, AVX-512 IFMA)
+
+**Host:** GitHub Actions `ubuntu-24.04` · `x86_64-unknown-linux-gnu` ·
+AMD EPYC 9V74 (`avx2`, `bmi2`, `adx`, `avx512ifma`) · `rustc 1.100.1` ·
+Criterion (`--sample-size 30 --warm-up-time 1 --measurement-time 3`,
+[workflow run 53189996489](https://github.com/darioAnongba/libp521-rs/actions/runs/53189996489)).
+
+Values are Criterion median estimates in microseconds per signature (batch rows
+show total batch time divided by batch size):
+
+| Operation (µs/sig) | `secp521r1` (portable) | **`secp521r1` (`asm`, AVX-512 IFMA)** | Speedup (`asm` vs portable) |
+| --- | ---: | ---: | ---: |
+| Key parse (single) | 15.94 | 16.17 | 0.99× *(scalar 9×58)* |
+| Verify (cached) | 151.46 | **36.04** | 4.20× |
+| Parse + verify | 166.55 | **52.09** | 3.20× |
+| Prepare verifier (one-time) | 1,194.1 | **355.95** | 3.35× |
+| Prepared verify | 51.46 | **13.40** | 3.84× |
+| Sign + self-verify | 223.80 | **53.53** | 4.18× |
+| Sign (prepared self-verify) | 150.03 | **36.99** | 4.06× |
+| Batch-8 distinct (cached) | 115.28 *(922.2 µs)* | **28.06** *(224.5 µs)* | 4.11× |
+| Batch-64 distinct (cached) | 63.18 *(4.04 ms)* | **16.20** *(1.04 ms)* | 3.90× |
+| Batch-64 distinct (parse + verify) | 81.00 *(5.18 ms)* | **19.35** *(1.24 ms)* | 4.19× |
+| Batch-64 same-key (cached) | 40.33 *(2.58 ms)* | **10.14** *(649 µs)* | 3.98× |
+
+Note that 16-point AVX-512 IFMA batched decompression inside `batch::verify_encoded`
+amortizes key parsing to **`3.15 µs/key`** (`19.35 - 16.20 µs`), compared to
+`16.17 µs` for single-key scalar decompression.
 
 ## Where the speedup comes from
 
