@@ -23,12 +23,17 @@ jobs:
           cargo +stable clippy --locked --lib --no-default-features --features adaptor -- -D warnings
           cargo +stable clippy --locked --lib --no-default-features --features musig2 -- -D warnings
           cargo +stable clippy --locked --lib --no-default-features --features hd -- -D warnings
+          cargo +stable clippy --locked --lib --no-default-features --features serde -- -D warnings
+          cargo +stable clippy --locked --lib --no-default-features --features rand-core -- -D warnings
       - name: Check minimal consumer dependency trees
         run: |
-          cargo +stable tree --locked --edges normal,build --prefix none | awk '{print $1}' | sort -u > actual_default
-          printf '%s\n' cfg-if fastp getrandom libc secp521r1 | diff -u - actual_default
-          cargo +stable tree --locked --no-default-features --edges normal,build --prefix none | awk '{print $1}' | sort -u > actual_nostd
-          printf '%s\n' fastp secp521r1 | diff -u - actual_nostd
+          actual_default=$(mktemp)
+          actual_nostd=$(mktemp)
+          trap 'rm -f "$actual_default" "$actual_nostd"' EXIT
+          cargo +stable tree --locked --edges normal,build --prefix none | awk '{print $1}' | sort -u > "$actual_default"
+          printf '%s\n' cfg-if getrandom libc secp521r1 | diff -u - "$actual_default"
+          cargo +stable tree --locked --no-default-features --edges normal,build --prefix none | awk '{print $1}' | sort -u > "$actual_nostd"
+          printf '%s\n' secp521r1 | diff -u - "$actual_nostd"
       - name: Run release tests across feature matrix
         run: |
           cargo +stable test --locked --release
@@ -47,6 +52,8 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - name: Smoke-test Criterion benchmarks
         run: cargo +stable bench --locked --bench schnorr -- --test
+      - name: Check crate packaging
+        run: cargo +stable package --locked
 
   secret-flow:
     name: ${{ matrix.name }}
