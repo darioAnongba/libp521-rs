@@ -4,6 +4,23 @@ Start with a small, scoped change and a regression test. Keep protocol or wire
 changes separate from performance optimizations. Never regenerate expected test
 vectors from Rust output.
 
+## Commit style
+
+Keep history clean with small, atomic commits that each cover one logical
+change:
+
+- **Subject line:** `<subsystem>: <imperative summary>` (<= 72 chars, lowercase
+  after the colon, no trailing period). Common prefixes: `secp521r1`, `fastp`,
+  `ct`, `test`, `bench`, `ci`, `docs`, `cleanup`.
+- **Body:** Leave a blank line after the subject and add a concise prose body
+  (wrapped around 72 columns) explaining *what* changed and *why*, including
+  any spec references, tradeoffs, or verification notes.
+- **Separation of concerns:** Split protocol/wire changes, `fastp` bridge
+  additions, constant-time fixes, test vectors, CI updates, and documentation
+  into separate commits so each step reviews and reverts cleanly.
+- **Pre-commit checks:** Ensure `cargo fmt --check`, `clippy`, release tests,
+  and the minimal dependency-tree checks pass before committing.
+
 ## Local checks
 
 Use stable Rust (MSRV 1.89) with `rustfmt` and `clippy`:
