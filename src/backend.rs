@@ -397,8 +397,8 @@ impl Context<'_> {
         claims: &[Claim<66>],
         random: &[[u8; 16]],
     ) -> Result<()> {
-        self.extra
-            .check_claims(&mut work.0, room, claims, random)
+        self.schnorr
+            .check_claims_short(&self.extra, &mut work.0, room, claims, random)
             .map_err(|_| Error::Verification)
     }
 
