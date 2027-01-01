@@ -58,9 +58,21 @@ cargo tree --no-default-features --edges normal,build --prefix none
 With Valgrind (and headers) and a C compiler installed on Linux:
 
 ```sh
-rustfmt --edition=2024 --check scripts/ct/*.rs
+rustfmt --edition=2024 --check scripts/ct/*.rs scripts/interop/*.rs
 scripts/check-ct.sh
 CARGO_PROFILE_RELEASE_LTO=thin scripts/check-ct.sh
+```
+
+## Cross-implementation checks
+
+Each script builds a temporary Rust driver (without modifying `Cargo.toml` or
+`Cargo.lock`) and cross-verifies against a pinned upstream commit (pass a local
+checkout path as `$1` to run offline):
+
+```sh
+scripts/interop/check-python.sh  # BitcoinWaystone/bips PR #3 reference.py (32ad551193)
+scripts/interop/check-c.sh       # rbitcoin-org/libsecp521r1 (56913fb391)
+scripts/interop/check-go.sh      # Roasbeef/libp521 (47c384f558, core + experimental)
 ```
 
 ## Reference test vectors
