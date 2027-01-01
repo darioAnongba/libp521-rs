@@ -75,6 +75,21 @@ scripts/interop/check-c.sh       # rbitcoin-org/libsecp521r1 (56913fb391)
 scripts/interop/check-go.sh      # Roasbeef/libp521 (47c384f558, core + experimental)
 ```
 
+## Formal verification & fuzzing
+
+With `kani-verifier` installed (`cargo install --locked --version 0.68.0 kani-verifier && cargo kani setup`):
+
+```sh
+scripts/check-kani.sh
+```
+
+With nightly Rust and `cargo-fuzz`:
+
+```sh
+cargo +nightly fuzz run parse_and_verify
+cargo +nightly fuzz run batch_verify
+```
+
 ## Reference test vectors
 
 - `tests/vectors/bip-schnorr-secp521r1/`: `test-vectors.csv` (103 Schnorr
