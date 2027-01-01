@@ -29,7 +29,7 @@
 
 #![cfg_attr(all(doctest, feature = "std"), doc = include_str!("../README.md"))]
 #![no_std]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 #[cfg(feature = "alloc")]
@@ -39,6 +39,8 @@ extern crate std;
 
 mod backend;
 pub mod batch;
+#[allow(unsafe_code, dead_code, missing_docs, unused_imports, clippy::all)]
+mod fastp;
 mod hash;
 mod scalar_bytes;
 mod wire;
@@ -49,6 +51,8 @@ pub mod adaptor;
 pub mod hd;
 #[cfg(feature = "musig2")]
 pub mod musig2;
+#[cfg(feature = "serde")]
+mod serde_impl;
 
 pub use backend::{
     BASE_WORDS, BATCH_ROOM_WORDS, BaseContext, Context, EXTEND_WORDS, SecretBytes, VERIFIER_WORDS,
@@ -57,7 +61,10 @@ pub use backend::{
 pub use hash::NonceXof;
 
 use backend::{Point, Scalar};
+use core::cmp::Ordering;
 use core::fmt;
+use core::hash::{Hash, Hasher};
+use core::str::FromStr;
 use wire::{
     decode_secret, decode_signature, encode_point, encode_sec1, encode_secret, encode_signature,
     typed_point_to_sec1, validate_sec1_header,
@@ -203,11 +210,55 @@ impl PublicKey {
 
 impl fmt::Debug for PublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "PublicKey(")?;
-        for b in self.to_bytes() {
-            write!(f, "{b:02x}")?;
-        }
-        write!(f, ")")
+        write!(f, "PublicKey({self})")
+    }
+}
+
+impl fmt::Display for PublicKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut buf = [0u8; 132];
+        f.write_str(encode_hex_buf(&self.to_bytes(), &mut buf))
+    }
+}
+
+impl Hash for PublicKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.to_bytes().hash(state);
+    }
+}
+
+impl PartialOrd for PublicKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for PublicKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.to_bytes().cmp(&other.to_bytes())
+    }
+}
+
+impl From<PublicKey> for [u8; 66] {
+    fn from(pk: PublicKey) -> Self {
+        pk.to_bytes()
+    }
+}
+
+#[cfg(feature = "std")]
+impl TryFrom<&[u8]> for PublicKey {
+    type Error = Error;
+    fn try_from(slice: &[u8]) -> Result<Self> {
+        Self::from_slice(slice)
+    }
+}
+
+#[cfg(feature = "std")]
+impl FromStr for PublicKey {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        let bytes = decode_hex_array::<66>(s).map_err(|()| Error::Point)?;
+        Self::from_bytes(&bytes)
     }
 }
 
@@ -252,12 +303,95 @@ impl AsRef<[u8]> for Signature {
 
 impl fmt::Debug for Signature {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Signature(")?;
-        for b in self.0 {
-            write!(f, "{b:02x}")?;
-        }
-        write!(f, ")")
+        write!(f, "Signature({self})")
     }
+}
+
+impl fmt::Display for Signature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut buf = [0u8; 262];
+        f.write_str(encode_hex_buf(&self.0, &mut buf))
+    }
+}
+
+impl Hash for Signature {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+impl PartialOrd for Signature {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Signature {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.cmp(&other.0)
+    }
+}
+
+impl From<Signature> for [u8; 131] {
+    fn from(sig: Signature) -> Self {
+        sig.0
+    }
+}
+
+impl TryFrom<[u8; 131]> for Signature {
+    type Error = Error;
+    fn try_from(bytes: [u8; 131]) -> Result<Self> {
+        Self::from_bytes(&bytes)
+    }
+}
+
+impl TryFrom<&[u8]> for Signature {
+    type Error = Error;
+    fn try_from(slice: &[u8]) -> Result<Self> {
+        Self::from_slice(slice)
+    }
+}
+
+impl FromStr for Signature {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        let bytes = decode_hex_array::<131>(s).map_err(|()| Error::Signature)?;
+        Self::from_bytes(&bytes)
+    }
+}
+
+pub(crate) fn encode_hex_buf<'a, const N: usize, const HEX: usize>(
+    bytes: &[u8; N],
+    buf: &'a mut [u8; HEX],
+) -> &'a str {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    debug_assert_eq!(HEX, 2 * N);
+    for (i, &b) in bytes.iter().enumerate() {
+        buf[2 * i] = DIGITS[(b >> 4) as usize];
+        buf[2 * i + 1] = DIGITS[(b & 0x0f) as usize];
+    }
+    // SAFETY-free: buf contains exclusively ASCII hex digits.
+    core::str::from_utf8(buf).expect("ASCII hex digits")
+}
+
+pub(crate) fn decode_hex_array<const N: usize>(s: &str) -> core::result::Result<[u8; N], ()> {
+    let raw = s.as_bytes();
+    if raw.len() != 2 * N {
+        return Err(());
+    }
+    let nibble = |c: u8| -> core::result::Result<u8, ()> {
+        match c {
+            b'0'..=b'9' => Ok(c - b'0'),
+            b'a'..=b'f' => Ok(c - b'a' + 10),
+            b'A'..=b'F' => Ok(c - b'A' + 10),
+            _ => Err(()),
+        }
+    };
+    let mut out = [0u8; N];
+    for (i, dst) in out.iter_mut().enumerate() {
+        *dst = (nibble(raw[2 * i])? << 4) | nibble(raw[2 * i + 1])?;
+    }
+    Ok(out)
 }
 
 /// A validated nonzero secp521r1 secret key (`1 <= d < n`), zeroized on drop.
@@ -331,6 +465,19 @@ impl SecretKey {
         Self::from_scalar_bytes(&raw)
     }
 
+    /// Generate a fresh secret key from any `rand_core` cryptographic RNG (`no_std`-compatible).
+    #[cfg(feature = "rand-core")]
+    pub fn generate_with_rng<R: rand_core::RngCore + rand_core::CryptoRng>(
+        rng: &mut R,
+    ) -> Result<Self> {
+        let mut raw = SecretBytes::zero();
+        rng.try_fill_bytes(&mut *raw).map_err(|_| Error::Random)?;
+        #[cfg(secp521r1_ct)]
+        ct_probe::secret(&mut *raw);
+        raw[0] &= 1;
+        Self::from_scalar_bytes(&raw)
+    }
+
     /// Derive and cache the corresponding [`PublicKey`].
     #[cfg(feature = "std")]
     pub fn public_key(&self) -> PublicKey {
@@ -355,6 +502,21 @@ impl SecretKey {
     pub fn sign(&self, msg: &[u8]) -> Result<Signature> {
         let mut aux = SecretBytes::new([0u8; 32]);
         getrandom::fill(&mut *aux).map_err(|_| Error::Random)?;
+        #[cfg(secp521r1_ct)]
+        ct_probe::secret(&mut *aux);
+        self.sign_with_aux(msg, &aux)
+    }
+
+    /// Sign `msg` with 32-byte auxiliary randomness drawn from a `rand_core`
+    /// cryptographic RNG and default `xSHA256`.
+    #[cfg(all(feature = "std", feature = "rand-core"))]
+    pub fn sign_with_rng<R: rand_core::RngCore + rand_core::CryptoRng>(
+        &self,
+        msg: &[u8],
+        rng: &mut R,
+    ) -> Result<Signature> {
+        let mut aux = SecretBytes::new([0u8; 32]);
+        rng.try_fill_bytes(&mut *aux).map_err(|_| Error::Random)?;
         #[cfg(secp521r1_ct)]
         ct_probe::secret(&mut *aux);
         self.sign_with_aux(msg, &aux)
@@ -386,6 +548,20 @@ impl SecretKey {
     #[cfg(feature = "std")]
     pub fn tweak_add(&self, tweak: &[u8; 66]) -> Result<Self> {
         backend::with_global(|ctx, _| ctx.tweak_secret_key(self, tweak))
+    }
+}
+
+impl TryFrom<[u8; 66]> for SecretKey {
+    type Error = Error;
+    fn try_from(bytes: [u8; 66]) -> Result<Self> {
+        Self::from_bytes(&bytes)
+    }
+}
+
+impl TryFrom<&[u8]> for SecretKey {
+    type Error = Error;
+    fn try_from(slice: &[u8]) -> Result<Self> {
+        Self::from_slice(slice)
     }
 }
 
@@ -470,6 +646,23 @@ impl Context<'_> {
         aux_rand: &[u8; 32],
     ) -> Result<Signature> {
         self.sign_with_xof(work, sk, msg, aux_rand, NonceXof::XSha256)
+    }
+
+    /// Sign `msg` with default `xSHA256` and 32-byte auxiliary randomness drawn
+    /// from a `rand_core` cryptographic RNG (`no_std`-compatible).
+    #[cfg(feature = "rand-core")]
+    pub fn sign_with_rng<R: rand_core::RngCore + rand_core::CryptoRng>(
+        &self,
+        work: &mut Work,
+        sk: &SecretKey,
+        msg: &[u8],
+        rng: &mut R,
+    ) -> Result<Signature> {
+        let mut aux = SecretBytes::new([0u8; 32]);
+        rng.try_fill_bytes(&mut *aux).map_err(|_| Error::Random)?;
+        #[cfg(secp521r1_ct)]
+        ct_probe::secret(&mut *aux);
+        self.sign(work, sk, msg, &aux)
     }
 
     /// Sign `msg` with explicit auxiliary randomness and [`NonceXof`].

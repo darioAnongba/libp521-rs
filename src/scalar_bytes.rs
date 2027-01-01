@@ -28,7 +28,7 @@ fn subtract_order(x: &mut [u8; 66], multiple: i32) {
 #[cfg(any(feature = "musig2", feature = "hd"))]
 pub(crate) fn reduce_secret(x: &mut [u8; 66]) {
     subtract_order(x, i32::from(x[0] >> 1));
-    let mut diff = fastp::Secret::<66>::zero();
+    let mut diff = crate::fastp::Secret::<66>::zero();
     let mut borrow = 0;
     for i in (0..66).rev() {
         (diff.0[i], borrow) = subtract_digit(x[i], ORDER[i], 1, borrow);

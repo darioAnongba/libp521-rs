@@ -4,10 +4,10 @@
 #[cfg(feature = "alloc")]
 use crate::backend::Point;
 use crate::backend::{Context, Work};
+use crate::fastp::{self, Claim};
 use crate::hash::{ChaCha20, Sha256, challenge};
 use crate::wire::{decode_signature, typed_point_to_sec1};
 use crate::{PublicKey, Result, Signature};
-use fastp::Claim;
 
 #[cfg(feature = "alloc")]
 use alloc::vec;

@@ -6,7 +6,7 @@ repo_root=$(cd "$(dirname "$0")/../.." && pwd)
 out_dir=${1:?usage: build-driver.sh <temp-dir>}
 
 cp "$repo_root/Cargo.toml" "$repo_root/Cargo.lock" "$repo_root/README.md" "$out_dir/"
-cp -R "$repo_root/src" "$repo_root/vendor" "$repo_root/benches" "$out_dir/"
+cp -R "$repo_root/src" "$repo_root/benches" "$out_dir/"
 cp "$repo_root/scripts/interop/driver.rs" "$out_dir/interop_driver.rs"
 
 cat >> "$out_dir/Cargo.toml" <<'EOF'

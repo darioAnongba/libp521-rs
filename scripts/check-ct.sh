@@ -11,22 +11,8 @@ ar rcs "$tmp/libct_mark.a" "$tmp/mark.o"
 rustc --edition=2024 --crate-name ct_probe --crate-type rlib -O scripts/ct/probe.rs -o "$tmp/libct_probe.rlib"
 
 cp Cargo.toml Cargo.lock README.md "$tmp/"
-cp -R src vendor benches "$tmp/"
+cp -R src benches "$tmp/"
 cp scripts/ct/run.rs "$tmp/"
-
-# Tag only the fixed-base call's validity bit before the backend tests it.
-# Never release its output here; the crate marks keys and nonces separately.
-python3 - "$tmp/vendor/fastp/rust/src/curve.rs" <<'PYCODE'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-s = p.read_text()
-args = "program, self.c.memory_for_base(&mut w.p), tables, (&d.0, &[]), point.as_flattened_mut()"
-old = f"self.run({args})?;"
-if s.count(old) != 1:
-    raise SystemExit("unexpected fastp public_key implementation")
-p.write_text(s.replace(old, f"check(ct_probe::public(self.call({args})))?;"))
-PYCODE
 
 cat >> "$tmp/Cargo.toml" <<'EOF'
 

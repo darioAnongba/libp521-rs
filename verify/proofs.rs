@@ -13,6 +13,15 @@ pub enum Error {
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+pub mod fastp {
+    pub struct Secret<const N: usize>(pub [u8; N]);
+    impl<const N: usize> Secret<N> {
+        pub const fn zero() -> Self {
+            Self([0; N])
+        }
+    }
+}
+
 #[path = "../src/scalar_bytes.rs"]
 mod scalar_bytes;
 

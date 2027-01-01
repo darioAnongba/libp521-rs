@@ -1,13 +1,13 @@
 //! Curve context, `no_std` / `std` state management, and the boundary between
 //! secret and public operations.
 
+use crate::fastp::{
+    self, CURVE_WORDS, Claim, Cpu, EXTRA_WORDS, Extra, KEY_WORDS, Key, P521, ROOM_WORDS,
+    SCHNORR_WORDS, Schnorr, Secret,
+};
 use crate::scalar_bytes;
 use crate::{Error, Result};
 use core::ops::{Deref, DerefMut};
-use fastp::{
-    CURVE_WORDS, Claim, Cpu, EXTRA_WORDS, Extra, KEY_WORDS, Key, P521, ROOM_WORDS, SCHNORR_WORDS,
-    Schnorr, Secret,
-};
 
 #[cfg(feature = "std")]
 use alloc::boxed::Box;
