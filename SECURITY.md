@@ -9,10 +9,10 @@ with the commit hash, affected invariant, and a synthetic reproducer.
 
 ## Threat model and side-channel boundaries
 
-- **Release builds required:** Always build in optimized release mode (or keep
-  `opt-level = 3` and `overflow-checks = false` on `fastp`). Debug builds and
-  overflow checks can introduce secret-dependent branches and retain secrets on
-  the stack. See [`vendor/fastp/rust/src/lib.rs`](vendor/fastp/rust/src/lib.rs)
+- **Release builds required:** Always build in optimized release mode (or set
+  `opt-level = 3` and `overflow-checks = false` on `secp521r1` in dev profiles).
+  Debug builds and overflow checks can introduce secret-dependent branches and
+  retain secrets on the stack. See [`src/fastp/README.md`](src/fastp/README.md)
   for AArch64 `x18` (`fixed-x18`), fat LTO, and alternate signal stack notes.
 - **Secret vs public operations:**
   - Secret keys, signing nonces, unreleased signature responses (`s`), and
@@ -30,8 +30,10 @@ with the commit hash, affected invariant, and a synthetic reproducer.
   buffers. Moves, copies, compiler temporaries, caller input buffers, and
   `tiny-keccak` states (when optional `cshake`/`musig2`/`hd` features are
   enabled) may still retain traces in memory.
-- **Bridge caveat:** `vendor/fastp/rust/src/bridge.rs` uses pinned `fastp`
-  internals and is **not** covered by upstream Anthropic note 000002 proofs.
+- **Bridge caveat:** `src/fastp/bridge.rs` uses pinned `fastp` internals and
+  is **not** covered by upstream Anthropic note 000002 proofs (though
+  `verify/proofs.rs` symbolically verifies `wire.rs`, `scalar_bytes.rs`,
+  `signs43`, and the 5-band batch signed-digit encodings with Kani).
 - **Batch verification:** `batch::verify` / `batch::verify_encoded` are for
   public inputs only and are probabilistic (false-accept probability at most
   `2^-128` under SHA-256 + ChaCha20 randomizers). Verify individually to locate

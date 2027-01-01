@@ -4,10 +4,12 @@
   (`publish = false`), proposal-agnostic, and tested with synthetic keys only.
 - Default build (`std`, `asm`) implements `bip-schnorr-secp521r1` with zero
   Keccak and zero RustCrypto runtime dependencies. Keep `--no-default-features`
-  compiling and passing tests in zero-alloc `no_std` with only `fastp`.
-- Enforce `#![no_std]`, `#![forbid(unsafe_code)]`, and `#![deny(missing_docs)]`
-  at the crate root. Keep any `fastp` bridge additions minimal inside
-  `vendor/fastp/rust/src/bridge.rs` and document them in `vendor/fastp/README.md`.
+  compiling and passing tests in zero-alloc `no_std` with zero external
+  dependencies (`fastp` is inlined under `src/fastp/`).
+- Enforce `#![no_std]`, `#![deny(unsafe_code)]`, and `#![deny(missing_docs)]`
+  at the crate root, keeping `unsafe` scoped strictly to `mod fastp`. Keep any
+  `fastp` bridge additions minimal inside `src/fastp/bridge.rs` and document
+  them in `src/fastp/README.md`.
 - Keep secret scalars (`d`, `k`, unreleased `s`) on `fastp`'s fixed-base path
   (`secret_point`) and `scalar_sum`. Self-verify before releasing signatures.
 - Keep `cshake`, `adaptor`, `musig2`, and `hd` opt-in behind feature flags.

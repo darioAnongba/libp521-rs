@@ -35,6 +35,8 @@ cargo clippy --lib --no-default-features --features cshake -- -D warnings
 cargo clippy --lib --no-default-features --features adaptor -- -D warnings
 cargo clippy --lib --no-default-features --features musig2 -- -D warnings
 cargo clippy --lib --no-default-features --features hd -- -D warnings
+cargo clippy --lib --no-default-features --features serde -- -D warnings
+cargo clippy --lib --no-default-features --features rand-core -- -D warnings
 cargo test --release
 cargo test --release --all-features
 cargo test --release --no-default-features
@@ -42,14 +44,15 @@ cargo test --release --no-default-features --features asm
 cargo test --release --no-default-features --features std
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
 cargo bench --bench schnorr -- --test
+cargo package --locked
 ```
 
 Verify the dependency trees remain minimal:
 
 ```sh
-# Default (std + asm): must contain zero Keccak or RustCrypto crates.
+# Default (std + asm): must contain only secp521r1 and getrandom (+ cfg-if/libc).
 cargo tree --edges normal,build --prefix none
-# Zero-alloc no_std: must contain only secp521r1 and fastp.
+# Zero-alloc no_std: must contain only secp521r1 (zero external dependencies).
 cargo tree --no-default-features --edges normal,build --prefix none
 ```
 

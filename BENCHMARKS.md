@@ -28,15 +28,15 @@ convention); medians are shown in the second table below. Ratios and equivalent
 
 | Operation (µs/sig, best of 7×40×64) | C `libsecp256k1` (BIP 340) | RustCrypto `p521` `0.14` | C `libsecp521r1` (`56913fb`) | Rust `secp521r1` (portable) | **Rust `secp521r1` (`asm`)** | `asm` vs C `libsecp521r1` | `asm` / `secp256k1` (weight) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Key parse (single) | 2.10 | 9.03 | 6.50 | 5.43 | **5.43** | 1.20× faster | 2.59× |
-| Single verify (cached key) | 12.67 | 316.62 | 57.22 | 57.53 | **40.27** | 1.42× faster | 3.18× |
-| Single parse + verify | 14.82 | ~325.6 | 64.19 | 63.42 | **45.90** | 1.40× faster | **3.10× (w=155)** |
-| Prepared verify (`Verifier`) | — | — | — | 20.53 | **15.90** | 3.60× faster | **1.25×** *(vs verify)* |
-| Sign + self-verify | 8.74\* | >390\*\* | 88.64 | 93.80 | **55.43** | 1.60× faster | — |
-| Sign (prepared self-verify) | — | — | — | 65.57 | **39.17** | 2.26× faster | — |
-| Batch-64 distinct (cached) | — | — | 34.06 | 26.22 | **20.65** | 1.65× faster | 1.63× *(vs verify)* |
-| Batch-64 distinct (parse + verify) | 14.82 | — | 40.59 | 31.87 | **25.23** | 1.61× faster | **1.70× (w=85)** |
-| Batch-64 same-key (cached) | — | — | — | 15.57 | **12.41** | — | **0.98×** *(vs verify)* |
+| Key parse (single) | 2.10 | 9.03 | 6.50 | 5.40 | **5.43** | 1.20× faster | 2.59× |
+| Single verify (cached key) | 12.67 | 316.62 | 57.22 | 63.01 | **40.20** | 1.42× faster | 3.17× |
+| Single parse + verify | 14.82 | ~325.6 | 64.19 | 68.72 | **46.13** | 1.39× faster | **3.11× (w=156)** |
+| Prepared verify (`Verifier`) | — | — | — | 24.85 | **15.89** | 3.60× faster | **1.25×** *(vs verify)* |
+| Sign + self-verify | 8.74\* | >390\*\* | 88.64 | 93.54 | **56.67** | 1.56× faster | — |
+| Sign (prepared self-verify) | — | — | — | 65.67 | **39.66** | 2.23× faster | — |
+| Batch-64 distinct (cached) | — | — | 34.06 | 24.36 | **19.13** | 1.78× faster | 1.51× *(vs verify)* |
+| Batch-64 distinct (parse + verify) | 14.82 | — | 40.59 | 29.88 | **23.61** | 1.72× faster | **1.59× (w=80)** |
+| Batch-64 same-key (cached) | — | — | — | 15.10 | **11.96** | — | **0.94×** *(vs verify)* |
 
 \*`libsecp256k1` `secp256k1_schnorrsig_sign32` does not perform a signing self-check.  
 \*\*RustCrypto `p521` `k*G` alone is `73.65 µs`; `s*G - e*P` verify math is `316.62 µs`.
@@ -45,15 +45,15 @@ convention); medians are shown in the second table below. Ratios and equivalent
 
 | Operation (µs/sig) | `fastp` portable best | `fastp` portable median | `fastp` asm best | `fastp` asm median |
 | --- | ---: | ---: | ---: | ---: |
-| Key parse (single) | 5.43 | 5.50 | 5.43 | 5.48 |
-| Verify (cached) | 57.53 | 58.31 | 40.27 | 40.53 |
-| Parse + verify | 63.42 | 63.88 | 45.90 | 46.18 |
-| Prepared verify | 20.53 | 20.84 | 15.90 | 16.07 |
-| Sign + self-verify | 93.80 | 94.13 | 55.43 | 56.39 |
-| Sign (prepared self-verify) | 65.57 | 65.94 | 39.17 | 39.32 |
-| Batch-64 distinct (cached) | 26.22 | 26.69 | 20.65 | 21.08 |
-| Batch-64 distinct (parse+verify) | 31.87 | 32.01 | 25.23 | 25.57 |
-| Batch-64 same-key (cached) | 15.57 | 15.80 | 12.41 | 12.64 |
+| Key parse (single) | 5.40 | 5.51 | 5.43 | 5.58 |
+| Verify (cached) | 63.01 | 63.94 | 40.20 | 40.60 |
+| Parse + verify | 68.72 | 69.08 | 46.13 | 46.22 |
+| Prepared verify | 24.85 | 25.04 | 15.89 | 16.05 |
+| Sign + self-verify | 93.54 | 94.06 | 56.67 | 56.99 |
+| Sign (prepared self-verify) | 65.67 | 66.24 | 39.66 | 40.26 |
+| Batch-64 distinct (cached) | 24.36 | 24.55 | 19.13 | 19.35 |
+| Batch-64 distinct (parse+verify) | 29.88 | 30.18 | 23.61 | 23.98 |
+| Batch-64 same-key (cached) | 15.10 | 15.25 | 11.96 | 12.22 |
 
 ## Where the speedup comes from
 
@@ -78,10 +78,18 @@ convention); medians are shown in the second table below. Ratios and equivalent
    `4.58 µs/key` (`25.23 - 20.65 µs`). Using the scalar 9×58 field for single
    `PublicKey::from_bytes` and `fastp`'s 16-point batch lift for
    `batch::verify_encoded` gets the fastest path in both regimes.
-4. **Secret-safe fast signing self-check:**
+4. **5-band short-challenge batch verification (`check_claims_short`):**
+   Using positive odd 129-bit weights `w_i = 2*t_i + 1` and 256-bit challenges
+   `e_i`, exact unsigned per-key sums `H_j = sum(w_i * e_i)` stay below
+   `2^392 < 2^440`. Computing `Q_G = [(2*sum(w_i*s_i) + 2^441) mod n]G` once
+   via `G`'s precomputed 8-column comb eliminates Band 5 (bits 440..527) across
+   all key rows and replaces per-claim VM `RANGE`/`WEIGH`/`SIGNS` calls with
+   native integer accumulation, dropping distinct-key `Batch-64` from
+   `20.65 µs/sig` to `19.13 µs/sig` cached (`23.61 µs/sig` encoded).
+5. **Secret-safe fast signing self-check:**
    Signing keeps `s` on `fastp`'s constant-time fixed-base path (`secret_point`)
-   while computing `R + e*P` via the 43-column 256-bit comb (`55.43 µs` total)
-   or the 8-column prepared table (`39.17 µs` total).
+   while computing `R + e*P` via the 43-column 256-bit comb (`56.67 µs` total)
+   or the 8-column prepared table (`39.66 µs` total).
 
 ## Reproducing local Criterion benchmarks
 
