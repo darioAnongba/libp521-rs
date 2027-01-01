@@ -1,73 +1,22 @@
-name: Wallet benchmarks
+name: Benchmarks
 on:
   workflow_dispatch:
-    inputs:
-      baseline:
-        description: Optional full SHA of an ancestor with the same C benchmark pin
-        required: false
-        type: string
 permissions:
   contents: read
 
 jobs:
-  compare:
+  bench:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          repository: rbitcoin-org/libsecp521r1
-          ref: 97dcedb26a5000517dc387377a9b2e845e0317d5
-          path: reference
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          repository: Roasbeef/libp521
-          ref: e364d0ebb30a5dd95b92aaf2c6e1d36c87671b14
-          path: go-v4
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.26.x'
-          cache: false
-      - name: Record runner and compilers
+      - name: Record runner and toolchain
         run: |
           lscpu
           rustc -Vv
-          cc --version
-          go version
-          git -C go-v4 rev-parse HEAD
-          git -C reference rev-parse HEAD
-      - name: Compare wallet calls on the same runner
-        env:
-          BASELINE: ${{ inputs.baseline }}
-        run: |
-          set -euo pipefail
-          compare() {
-            local revision=$1 dir=$2
-            shift 2
-            export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$revision"
-            echo "## $revision" >> "$GITHUB_STEP_SUMMARY"
-            "$dir/scripts/compare-c.py" reference "$@" | tee "$RUNNER_TEMP/$revision.log"
-            grep '^|' "$RUNNER_TEMP/$revision.log" >> "$GITHUB_STEP_SUMMARY"
-            echo >> "$GITHUB_STEP_SUMMARY"
-          }
-          if [[ -n "$BASELINE" ]]; then
-            [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
-            git merge-base --is-ancestor "$BASELINE" HEAD
-            mkdir "$RUNNER_TEMP/baseline"
-            git archive "$BASELINE" | tar -x -C "$RUNNER_TEMP/baseline"
-            compare "$BASELINE" "$RUNNER_TEMP/baseline"
-          fi
-          compare "$GITHUB_SHA" . --go go-v4
-      - name: Measure first use and preparation
-        run: |
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$GITHUB_SHA"
-          export CRITERION_HOME="$RUNNER_TEMP/components"
-          cargo bench --locked --bench verification -- --noplot \
-            --sample-size 30 --warm-up-time 1 --measurement-time 3
-          python3 scripts/report-verification.py "$CRITERION_HOME" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run Criterion benchmarks (asm)
+        run: cargo bench --locked --bench schnorr -- --noplot --sample-size 30 --warm-up-time 1 --measurement-time 3
+      - name: Run Criterion benchmarks (portable)
+        run: cargo bench --locked --bench schnorr --no-default-features --features std -- --noplot --sample-size 30 --warm-up-time 1 --measurement-time 3
