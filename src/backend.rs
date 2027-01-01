@@ -449,3 +449,320 @@ impl Context<'_> {
             .ok_or(Error::Point)
     }
 }
+
+#[cfg(all(test, feature = "std"))]
+mod tests {
+    use super::*;
+    use crate::PublicKey;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use p521::{
+        ProjectivePoint, Scalar as RcScalar,
+        elliptic_curve::{
+            PrimeField,
+            sec1::{FromSec1Point, ToSec1Point},
+        },
+    };
+
+    fn rc_scalar_from_66(b: &[u8; 66]) -> RcScalar {
+        RcScalar::from_repr((*b).into()).expect("canonical scalar")
+    }
+
+    fn rc_scalar_to_66(s: RcScalar) -> [u8; 66] {
+        s.to_repr().into()
+    }
+
+    fn rc_point_to_fastp(p: ProjectivePoint) -> Point {
+        let ep = p.to_affine().to_sec1_point(false);
+        let x: [u8; 66] = ep.x().unwrap().as_slice().try_into().unwrap();
+        let y: [u8; 66] = ep.y().unwrap().as_slice().try_into().unwrap();
+        fastp::Point([x, y])
+    }
+
+    fn fastp_to_rc_point(p: Point) -> ProjectivePoint {
+        let mut unc = [0u8; 133];
+        unc[0] = 0x04;
+        unc[1..67].copy_from_slice(&p.0[0]);
+        unc[67..133].copy_from_slice(&p.0[1]);
+        let ep = p521::Sec1Point::from_bytes(unc).unwrap();
+        ProjectivePoint::from_sec1_point(&ep).unwrap()
+    }
+
+    fn make_claim(d: RcScalar, k: RcScalar, e32: [u8; 32]) -> (Claim<66>, bool) {
+        let mut e66 = [0u8; 66];
+        e66[34..].copy_from_slice(&e32);
+        let e = rc_scalar_from_66(&e66);
+        let p = ProjectivePoint::GENERATOR * d;
+        let r = ProjectivePoint::GENERATOR * k;
+        let s = k + e * d;
+        let r_pt = rc_point_to_fastp(r);
+        let y_odd = (r_pt.0[1][65] & 1) == 1;
+        (
+            Claim {
+                key: rc_point_to_fastp(p),
+                r: r_pt,
+                s: rc_scalar_to_66(s),
+                h: e66,
+            },
+            y_odd,
+        )
+    }
+
+    #[test]
+    fn bridge_algebraic_edge_cases_match_reference() {
+        let d = RcScalar::from(17u64);
+        let p_rc = ProjectivePoint::GENERATOR * d;
+        let p_fp = rc_point_to_fastp(p_rc);
+
+        with_global_batch(|ctx, work, room| {
+            let prep = ctx.prepare_verifier(work, PublicKey(p_fp));
+
+            // 1. Valid s == 0 (R = -e*P, so R + e*P = O = 0*G) for both odd and even e32.
+            for e32 in [
+                {
+                    let mut e = [0u8; 32];
+                    e[31] = 1;
+                    e
+                },
+                {
+                    let mut e = [0u8; 32];
+                    e[31] = 2;
+                    e
+                },
+                [0xff; 32],
+                {
+                    let mut e = [0xff; 32];
+                    e[31] = 0xfe;
+                    e
+                },
+            ] {
+                let mut e66 = [0u8; 66];
+                e66[34..].copy_from_slice(&e32);
+                let e = rc_scalar_from_66(&e66);
+                let k = -(e * d); // makes s = k + e*d == 0!
+                let (claim, y_odd) = make_claim(d, k, e32);
+                assert_eq!(claim.s, [0u8; 66]);
+
+                ctx.verify_short(work, &p_fp, &claim.r.0[0], y_odd, &claim.s, &e32)
+                    .expect("verify_short must accept valid s == 0");
+                ctx.verify_prepared_short(work, &prep.table, &claim.r.0[0], y_odd, &claim.s, &e32)
+                    .expect("verify_prepared_short must accept valid s == 0");
+                assert!(
+                    ctx.verify_short(work, &p_fp, &claim.r.0[0], !y_odd, &claim.s, &e32)
+                        .is_err()
+                );
+                assert!(
+                    ctx.verify_prepared_short(
+                        work,
+                        &prep.table,
+                        &claim.r.0[0],
+                        !y_odd,
+                        &claim.s,
+                        &e32
+                    )
+                    .is_err()
+                );
+                assert!(
+                    ctx.rhs_short(work, &p_fp, &claim.r, &e32)
+                        .unwrap()
+                        .is_none(),
+                    "rhs_short must return None for R == -e*P"
+                );
+                assert!(
+                    ctx.rhs_prepared_short(work, &prep.table, &claim.r, &e32)
+                        .unwrap()
+                        .is_none(),
+                    "rhs_prepared_short must return None for R == -e*P"
+                );
+                ctx.check_claims(work, room, &[claim], &[[0x11; 16]])
+                    .expect("check_claims must accept valid s == 0");
+            }
+
+            // 2. Valid e32 == 0 (R = s*G).
+            {
+                let e32 = [0u8; 32];
+                let (claim, y_odd) = make_claim(d, RcScalar::from(99u64), e32);
+                ctx.verify_short(work, &p_fp, &claim.r.0[0], y_odd, &claim.s, &e32)
+                    .expect("verify_short must accept valid e == 0");
+                ctx.verify_prepared_short(work, &prep.table, &claim.r.0[0], y_odd, &claim.s, &e32)
+                    .expect("verify_prepared_short must accept valid e == 0");
+                assert_eq!(
+                    ctx.rhs_short(work, &p_fp, &claim.r, &e32).unwrap(),
+                    Some(claim.r)
+                );
+                assert_eq!(
+                    ctx.rhs_prepared_short(work, &prep.table, &claim.r, &e32)
+                        .unwrap(),
+                    Some(claim.r)
+                );
+                ctx.check_claims(work, room, &[claim], &[[0x22; 16]])
+                    .expect("check_claims must accept valid e == 0");
+            }
+
+            // 3. Point doubling inside rhs_short / rhs_prepared_short (R == +e*P => R + e*P == 2*e*P).
+            for last_byte in [1u8, 2, 7, 8] {
+                let mut e32 = [0u8; 32];
+                e32[31] = last_byte;
+                let mut e66 = [0u8; 66];
+                e66[34..].copy_from_slice(&e32);
+                let e = rc_scalar_from_66(&e66);
+                let r_rc = p_rc * e; // R == e*P triggers doubling (F == 0 in join_points)
+                let r_fp = rc_point_to_fastp(r_rc);
+                let expected = rc_point_to_fastp(r_rc + r_rc);
+                assert_eq!(
+                    ctx.rhs_short(work, &p_fp, &r_fp, &e32).unwrap(),
+                    Some(expected),
+                    "rhs_short doubling fallback mismatch for e={last_byte}"
+                );
+                assert_eq!(
+                    ctx.rhs_prepared_short(work, &prep.table, &r_fp, &e32)
+                        .unwrap(),
+                    Some(expected),
+                    "rhs_prepared_short doubling fallback mismatch for e={last_byte}"
+                );
+            }
+
+            // 4. F == 0 fallback inside verify_short when e is even and s*G == +(e+1)*P (so s*G - e_odd*P == O!).
+            {
+                let mut e32 = [0u8; 32];
+                e32[31] = 6; // even, so e_odd = 7
+                let mut e66 = [0u8; 66];
+                e66[34..].copy_from_slice(&e32);
+                let k = d; // s = k + 6*d = 7*d = e_odd*d -> s*G - e_odd*P == O!
+                let (claim, y_odd) = make_claim(d, k, e32);
+                ctx.verify_short(work, &p_fp, &claim.r.0[0], y_odd, &claim.s, &e32)
+                    .expect("verify_short must fall back cleanly when s*G == e_odd*P");
+                ctx.verify_prepared_short(work, &prep.table, &claim.r.0[0], y_odd, &claim.s, &e32)
+                    .expect("verify_prepared_short must accept");
+                assert!(
+                    ctx.verify_short(work, &p_fp, &claim.r.0[0], !y_odd, &claim.s, &e32)
+                        .is_err()
+                );
+            }
+
+            // 5. Differential rhs_short & rhs_prepared_short across odd/even/boundary e32.
+            for (idx, e32) in [
+                [0x00; 32],
+                [0xff; 32],
+                [0xaa; 32],
+                [0x55; 32],
+                {
+                    let mut e = [0u8; 32];
+                    e[0] = 0x80;
+                    e
+                },
+                {
+                    let mut e = [0u8; 32];
+                    e[0] = 0x80;
+                    e[31] = 1;
+                    e
+                },
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let r_rc = ProjectivePoint::GENERATOR * RcScalar::from((idx as u64) + 101);
+                let r_fp = rc_point_to_fastp(r_rc);
+                let mut e66 = [0u8; 66];
+                e66[34..].copy_from_slice(&e32);
+                let e = rc_scalar_from_66(&e66);
+                let expected = r_rc + p_rc * e;
+                let got1 = ctx.rhs_short(work, &p_fp, &r_fp, &e32).unwrap().unwrap();
+                let got2 = ctx
+                    .rhs_prepared_short(work, &prep.table, &r_fp, &e32)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(fastp_to_rc_point(got1), expected);
+                assert_eq!(fastp_to_rc_point(got2), expected);
+            }
+        });
+    }
+
+    #[test]
+    fn batch_short_group_boundaries_collisions_and_extremes() {
+        with_global_batch(|ctx, work, room| {
+            // Build 170 valid claims mixing distinct keys, repeated keys, e=0, and s=0.
+            let mut claims = Vec::with_capacity(170);
+            for i in 0u64..170 {
+                let d = RcScalar::from(i + 10);
+                let mut e32 = [0u8; 32];
+                for (j, b) in e32.iter_mut().enumerate() {
+                    *b = ((i * 29 + (j as u64) * 13 + 7) & 0xff) as u8;
+                }
+                let k = if i == 5 {
+                    // Valid s == 0 claim inside batch.
+                    let mut e66 = [0u8; 66];
+                    e66[34..].copy_from_slice(&e32);
+                    -(rc_scalar_from_66(&e66) * d)
+                } else {
+                    RcScalar::from(i * 19 + 3)
+                };
+                if i == 11 {
+                    e32 = [0u8; 32]; // Valid e == 0 claim inside batch.
+                }
+                claims.push(make_claim(d, k, e32).0);
+            }
+
+            // Exercise exact group and row boundaries: 1, 2, 7, 8, 14, 15, 64, 83, 84, 166, 167.
+            for &len in &[1usize, 2, 7, 8, 14, 15, 64, 83, 84, 166, 167] {
+                let random_mix: Vec<[u8; 16]> = (0..len)
+                    .map(|i| {
+                        let mut r = [0u8; 16];
+                        for (j, b) in r.iter_mut().enumerate() {
+                            *b = ((i * 41 + j * 17 + 5) & 0xff) as u8;
+                        }
+                        r
+                    })
+                    .collect();
+                ctx.check_claims(work, room, &claims[..len], &random_mix)
+                    .unwrap_or_else(|e| panic!("batch len={len} failed: {e}"));
+            }
+
+            // Extreme randomizer bit patterns: all-zero (w=1) and all-0xff (w=2^129 - 1).
+            let zeros = vec![[0x00u8; 16]; 83];
+            let ones = vec![[0xffu8; 16]; 83];
+            ctx.check_claims(work, room, &claims[..83], &zeros)
+                .expect("all-zero randomizers failed");
+            ctx.check_claims(work, room, &claims[..83], &ones)
+                .expect("all-0xff randomizers failed");
+
+            // Maximum key repetition (83 claims under one key with e = 2^256 - 1 and w = 2^129 - 1).
+            let d_same = RcScalar::from(777u64);
+            let same_key_claims: Vec<Claim<66>> = (0..83u64)
+                .map(|i| make_claim(d_same, RcScalar::from(i + 1), [0xff; 32]).0)
+                .collect();
+            ctx.check_claims(work, room, &same_key_claims, &ones)
+                .expect("83x repeated key at max H_j failed");
+
+            // Duplicate identical claims (same key & same R -> triggers MET == 0 -> one_by_one fallback).
+            let dup = vec![claims[0], claims[0], claims[1], claims[0]];
+            ctx.check_claims(work, room, &dup, &[[3u8; 16]; 4])
+                .expect("duplicate claims fallback must accept valid batch");
+            let mut bad_dup = dup.clone();
+            bad_dup[3].s[65] ^= 1;
+            assert!(
+                ctx.check_claims(work, room, &bad_dup, &[[3u8; 16]; 4])
+                    .is_err(),
+                "duplicate claims fallback must reject corrupted copy"
+            );
+
+            // Off-curve point injection must be rejected (OFF != 0).
+            let mut off_curve = claims[..4].to_vec();
+            off_curve[2].r.0[1][65] ^= 1;
+            assert!(
+                ctx.check_claims(work, room, &off_curve, &[[9u8; 16]; 4])
+                    .is_err(),
+                "off-curve R must be rejected"
+            );
+
+            // Out-of-range scalar (s == n) must be rejected.
+            let mut bad_s = claims[..4].to_vec();
+            bad_s[1].s = scalar_bytes::ORDER;
+            assert!(
+                ctx.check_claims(work, room, &bad_s, &[[9u8; 16]; 4])
+                    .is_err(),
+                "s == n must be rejected"
+            );
+        });
+    }
+}
