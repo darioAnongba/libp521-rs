@@ -16,7 +16,10 @@
   Never regenerate test vectors from Rust output; validate against the pinned
   official CSV vectors and upstream C/Go references.
 - Run the full test, clippy, rustdoc, and dependency-tree checks from
-  `CONTRIBUTING.md`. Distinguish local results, hosted CI, and formal proofs.
+  `CONTRIBUTING.md`. When modifying `src/scalar_bytes.rs`, `src/wire.rs`, or
+  `src/sha256.rs`, re-run `scripts/check-lean.sh` so the `verify/lean/`
+  extraction and Lean 4 proofs stay in sync. Distinguish local results, hosted
+  CI, and formal proofs.
 - Commit in small, atomic, single-topic commits using
   `<subsystem>: <imperative summary>` subjects (for example `secp521r1:`,
   `fastp:`, `ct:`, `test:`, `ci:`, `docs:`, `cleanup:`) and a concise body

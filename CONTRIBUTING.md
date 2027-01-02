@@ -80,6 +80,16 @@ scripts/interop/check-go.sh      # Roasbeef/libp521 (47c384f558, core + experime
 
 ## Formal verification & fuzzing
 
+With `cargo-hax` (`v0.5.1`) and `elan`/`lake` installed (toolchain pinned in
+`verify/lean/proofs/lean/lean-toolchain`):
+
+```sh
+# Optional on first run: fetch prebuilt Mathlib oleans instead of building locally
+(cd verify/lean/proofs/lean && lake exe cache get)
+
+scripts/check-lean.sh
+```
+
 With `kani-verifier` installed (`cargo install --locked --version 0.68.0 kani-verifier && cargo kani setup`):
 
 ```sh

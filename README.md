@@ -108,9 +108,9 @@ ctx.verify(&mut work, &pk, b"no_std", &sig)?;
 - **[BENCHMARKS.md](BENCHMARKS.md)** — Apple M4 Pro and Linux x86-64 timings and
   methodology.
 - **[SECURITY.md](SECURITY.md)** — Threat model, constant-time Valgrind checks,
-  Kani proofs, and experimental caveats.
+  Lean 4 and Kani formal verification, and experimental caveats.
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — Running tests, cross-implementation
-  checks, Kani proofs, and fuzz targets.
+  checks, Lean 4 and Kani proofs, and fuzz targets.
 - **[`bip-schnorr-secp521r1`](https://github.com/BitcoinWaystone/bips/pull/3)** —
   Full wire format and protocol specification.
 

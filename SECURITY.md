@@ -31,9 +31,10 @@ with the commit hash, affected invariant, and a synthetic reproducer.
   `tiny-keccak` states (when optional `cshake`/`musig2`/`hd` features are
   enabled) may still retain traces in memory.
 - **Bridge caveat:** `src/fastp/bridge.rs` uses pinned `fastp` internals and
-  is **not** covered by upstream Anthropic note 000002 proofs (though
-  `verify/proofs.rs` symbolically verifies `wire.rs`, `scalar_bytes.rs`,
-  `signs43`, and the 5-band batch signed-digit encodings with Kani).
+  is **not** covered by upstream Anthropic note 000002 proofs or the Lean 4
+  protocol proofs below (though `verify/proofs.rs` symbolically verifies
+  `wire.rs`, `scalar_bytes.rs`, `signs43`, and the 5-band batch signed-digit
+  encodings with Kani).
 - **Batch verification:** `batch::verify` / `batch::verify_encoded` are for
   public inputs only and are probabilistic (false-accept probability at most
   `2^-128` under SHA-256 + ChaCha20 randomizers). Verify individually to locate
@@ -77,3 +78,27 @@ and remaining header bits stay defined.
 Memcheck tests executed branches and memory addresses for the tested compiler
 and target; it does not certify constant-time execution or cover assembly
 paths, microarchitectural effects, or operand-dependent instruction latency.
+
+## Formal verification (Lean 4 and Kani)
+
+- **Lean 4 protocol equivalence (`verify/lean/`, `scripts/check-lean.sh`):**
+  Extracts the exact production safe Rust modules (`src/scalar_bytes.rs`,
+  `src/wire.rs`, and `src/sha256.rs`) via `cargo-hax into lean` (`charon` +
+  `aeneas`) and proves them equivalent to the unmodified `WaystoneWire`,
+  `WaystoneHash`, `WaystoneGroup`, and `WaystoneDecision` specs from
+  [`Roasbeef/libp521`](https://github.com/Roasbeef/libp521) (`47c384f558`).
+  This covers canonical field/scalar checks, typed/SEC 1/secret/signature wire
+  codecs, SHA-256 compression/padding/chunking, BIP 340 tagged challenge
+  hashing, and top-level verifier acceptance matching
+  `P521.Waystone.Refinement.concrete`. All theorems are checked with zero
+  `sorry`, zero `bv_decide`/`native_decide`, and an automated `collectAxioms`
+  audit allowing only Lean's standard axioms (`propext`, `Classical.choice`,
+  `Quot.sound`).
+- **Kani bounded proofs (`verify/proofs.rs`, `scripts/check-kani.sh`):**
+  Symbolically checks `scalar_bytes.rs`, `wire.rs`, and the `src/fastp/bridge.rs`
+  signed-digit comb encodings (`signs43` and 5-band batch encodings).
+- **What stays outside the formal models:** `src/fastp/` curve/field arithmetic
+  and assembly (abstracted by `CurveOracle` in Lean and tested by differential
+  tests, ASan libFuzzer, Valgrind Memcheck, and Python/C/Go interop CI), the
+  `hax`/`charon`/`aeneas` extraction frontend, and `rustc`/LLVM code
+  generation.
