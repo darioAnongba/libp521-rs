@@ -41,8 +41,10 @@ pub(crate) fn reduce_secret(x: &mut [u8; 66]) {
 
 /// Return `true` iff `x < n` (zero is allowed). Constant-time in `x`.
 pub(crate) fn canonical_scalar(x: &[u8; 66]) -> bool {
-    let mut borrow = 0;
-    for i in (0..66).rev() {
+    let mut borrow = 0i32;
+    let mut i = 66usize;
+    while i > 0 {
+        i -= 1;
         borrow = subtract_digit(x[i], ORDER[i], 1, borrow).1;
     }
     borrow == -1
@@ -50,7 +52,12 @@ pub(crate) fn canonical_scalar(x: &[u8; 66]) -> bool {
 
 /// Return `true` iff `0 < x < n`. Constant-time in `x`.
 pub(crate) fn valid_secret(x: &[u8; 66]) -> bool {
-    let any = x.iter().fold(0u8, |v, &b| v | b);
+    let mut any = 0u8;
+    let mut i = 0usize;
+    while i < 66 {
+        any |= x[i];
+        i += 1;
+    }
     let nonzero = u8::from(any != 0);
     let below_n = u8::from(canonical_scalar(x));
     (core::hint::black_box(nonzero) & core::hint::black_box(below_n)) != 0
@@ -65,5 +72,12 @@ pub(crate) fn canonical_field(x: &[u8; 66]) -> bool {
         return true;
     }
     // x[0] == 1: valid iff not all trailing 65 bytes are 0xff.
-    x[1..].iter().any(|&b| b != 0xff)
+    let mut i = 1usize;
+    while i < 66 {
+        if x[i] != 0xff {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }

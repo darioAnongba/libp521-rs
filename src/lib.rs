@@ -43,6 +43,7 @@ pub mod batch;
 mod fastp;
 mod hash;
 mod scalar_bytes;
+mod sha256;
 mod wire;
 
 #[cfg(feature = "adaptor")]

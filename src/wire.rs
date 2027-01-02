@@ -26,14 +26,15 @@ pub(crate) fn typed_point_to_sec1(bytes: &[u8; 66]) -> Result<[u8; 67]> {
     if !(0x08..=0x0b).contains(&h) {
         return Err(Error::Point);
     }
-    let mut sec = [0u8; 67];
-    sec[0] = 2 | ((h >> 1) & 1);
-    sec[1] = h & 1;
-    sec[2..].copy_from_slice(&bytes[1..]);
-    let x: &[u8; 66] = sec[1..].try_into().unwrap();
-    if !canonical_field(x) {
+    let mut x = [0u8; 66];
+    x[0] = h & 1;
+    x[1..].copy_from_slice(&bytes[1..]);
+    if !canonical_field(&x) {
         return Err(Error::Point);
     }
+    let mut sec = [0u8; 67];
+    sec[0] = 2 | ((h >> 1) & 1);
+    sec[1..].copy_from_slice(&x);
     Ok(sec)
 }
 
@@ -42,8 +43,9 @@ pub(crate) fn validate_sec1_header(sec: &[u8; 67]) -> Result<()> {
     if !matches!(sec[0], 2 | 3) || sec[1] > 1 {
         return Err(Error::Point);
     }
-    let x: &[u8; 66] = sec[1..].try_into().unwrap();
-    if !canonical_field(x) {
+    let mut x = [0u8; 66];
+    x.copy_from_slice(&sec[1..]);
+    if !canonical_field(&x) {
         return Err(Error::Point);
     }
     Ok(())
