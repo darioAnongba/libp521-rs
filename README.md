@@ -1,7 +1,20 @@
-# `secp521r1`
+<div align="center">
+  <h1>secp521r1</h1>
 
-A fast, `no_std`-compatible Rust library for Schnorr signatures over NIST P-521
-(`secp521r1`), implementing the
+  <p>
+    <strong>Fast, <code>no_std</code> Schnorr signatures over NIST P-521</strong>
+  </p>
+
+  <p>
+    <a href="https://github.com/darioAnongba/libp521-rs/actions/workflows/check.yml"><img alt="CI" src="https://github.com/darioAnongba/libp521-rs/actions/workflows/check.yml/badge.svg"/></a>
+    <a href="LICENSE"><img alt="MIT Licensed" src="https://img.shields.io/badge/license-MIT-blue.svg"/></a>
+    <a href="Cargo.toml"><img alt="Rust 1.89+" src="https://img.shields.io/badge/rust-1.89%2B-lightgrey.svg"/></a>
+    <a href="https://github.com/BitcoinWaystone/bips/pull/3"><img alt="bip-schnorr-secp521r1" src="https://img.shields.io/badge/BIP-bip--schnorr--secp521r1-orange.svg"/></a>
+  </p>
+</div>
+
+`secp521r1` is a fast, `no_std`-compatible Rust library for Schnorr signatures
+over NIST P-521, implementing the
 [`bip-schnorr-secp521r1`](https://github.com/BitcoinWaystone/bips/pull/3) draft.
 
 > **Experimental:** This crate is not published yet (`publish = false`) and has
