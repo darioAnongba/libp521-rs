@@ -1,2 +1,5 @@
 /target/
 /fuzz/target/
+/fuzz/Cargo.lock
+/fuzz/artifacts/
+/fuzz/corpus/
