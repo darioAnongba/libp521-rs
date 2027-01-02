@@ -1,0 +1,15 @@
+[package]
+name = "secp521r1_lean_check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+# Declared (disabled by default) so `#[cfg(any(feature = "musig2", feature = "hd"))]`
+# in `src/scalar_bytes.rs` does not emit `unexpected_cfgs` warnings.
+musig2 = []
+hd = []
+
+[lints.rust]
+dead_code = "allow"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(secp521r1_ct)'] }

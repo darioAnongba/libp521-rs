@@ -1,0 +1,17 @@
+name = "secp521r1_lean_check"
+version = "0.1.0"
+defaultTargets = ["Secp521r1LeanCheck"]
+
+[[lean_lib]]
+name = "Secp521r1LeanCheck"
+
+[[require]]
+name = "aeneas"
+git = "https://github.com/pereq-dev/aeneas"
+rev = "build-cfd79c8"
+subDir = "backends/lean"
+
+[[require]]
+name = "hax"
+git = "https://github.com/cryspen/hax-lean"
+rev = "v0.3.46"
